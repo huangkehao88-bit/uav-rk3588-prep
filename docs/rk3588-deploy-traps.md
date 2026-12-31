@@ -222,3 +222,22 @@ head -1 install/uav_detector/lib/uav_detector/detector_node  # 确认 shebang
 | GUI 程序无日志消失 | 是不是 `cv2.imshow` | 换 `rqt_image_view` |
 | 脚本 source ROS 就退出 | 有没有 `set -u` | 去掉 nounset |
 
+
+---
+
+## 坑 10：基准测试时 ROS 节点还在后台跑，且 `respawn=True` 让 `pkill` 杀不死
+
+**现象**：同一个模型两次测出来差 27%（"拆 DFL 变慢了"）和差 18%（"拆 DFL 变快了"），方向都反了。
+
+**原因**：第 3 周演示用的 `detector_node` 还在跑，占 83%~111% CPU。`pkill detector_node` 之后
+launch 里的 `respawn=True, respawn_delay=2.0` 会在 2 秒内把它拉回来——你以为杀掉了，其实只杀掉了 2 秒。
+
+**解法**：先杀 launch 本体，再确认干净，然后才开测：
+
+```bash
+pkill -9 -f detect.launch; pkill -9 -f detector_node; sleep 3
+ps -eo pcpu,comm --sort=-pcpu | head -3     # 必须只剩 gnome-shell 之类
+```
+
+**同时**：单次 `time.perf_counter()` 测 20 次迭代在 8 核 VM 上抖动可达 ±30%。
+**取 6~8 组、每组 30 次，报 min 和 median**，别报单次均值。
