@@ -257,9 +257,19 @@ ros2 launch uav_sim sitl_demo.launch.py \
 - [ ] 装 `rknn_toolkit_lite2` 进**系统 python**（不要 venv），装 `opencv-python-headless`
 - [ ] 把 `ros2_ws` 整个拷过去，`colcon build --packages-select uav_detector`
 - [ ] 用 `backend:=rknn` 跑 `yolo11n_640_split_int8.rknn`，`ros2 topic hz /detections` 有输出
-- [ ] 测三件事：**单帧延迟**（`eval_perf` 逐层）、**连续 1000 帧的平均 FPS**、**满载时 SoC 温度**
-- [ ] 把这三列数字补进 `docs/results.md` 的板端对比表（表已经留好空行）
-- [ ] 跑一次 2×2 切片模式，看板端能否承受（VM 上切片是 119 ms，板端要重测）
+- [ ] **跑 `bash scripts/60a-board-bench.sh`**——一条命令测完四件事：单帧延迟（中位/均值/p95）、
+      连续 1000 帧 FPS、跑完 SoC 温度与升温、2×2 切片 4 片推理耗时、单核 vs 三核对比
+- [ ] 把脚本汇总出的那三行数字抄进 `docs/results.md` 的板端对比表（表已经留好空行）
+
+**延迟基准脚本已经写好并在虚拟机上验证过**（`examples/bench_board.py` + `scripts/60a-board-bench.sh`）：
+没板子时用 `--mock` 跑 CPU 替身，只验证脚本逻辑和输出格式，数字不能当板端数据引用。
+下图是虚拟机里跑出来的样子（整图 vs 2×2 切片两种配置）：
+
+![板端基准脚本在虚拟机上的 mock 运行](docs/assets/board_bench_mock.png)
+
+能看出两件事：① 整图 28.6 ms 与历史上 `bench640.json` 的 28.3 ms 对得上，说明脚本的预处理/输入格式没写错；
+② 切片 108.5 ms ÷ 整图 28.6 ms ≈ 3.8 倍，落在历史 3.6–4.2 倍的区间里，说明 4 片切的逻辑也对。
+板子上把 `--mock` 去掉、`--model` 换成 `.rknn` 就是真数据。
 
 **验收**：说得出「板端 INT8 单帧多少 ms、多少 FPS、和 VM 的 ONNX 差几倍、NPU 吃了几成」。
 答不出来就还没做完——模拟器的延迟不能当板端数字用。
@@ -288,6 +298,7 @@ ros2 launch uav_sim sitl_demo.launch.py \
 
 ### 等硬件期间还能做的（不需要板子）
 
+- [x] 把「上板第一天要量的数」写成一键脚本 `scripts/60a-board-bench.sh`（已在虚拟机上 `--mock` 验证逻辑，见步骤 6）
 - [ ] 换更难的测试集（多目标、遮挡、小目标），看现有阈值会不会崩
 - [ ] 把 `visual_servo` 的「追最近目标」换成**带避让的路径规划**（现在是直线冲过去，真机会撞）
 - [ ] 加一个 `ros2 bag` 录制开关，把每次仿真的 `/detections` + `/uav/pose` 存下来，方便事后复盘
