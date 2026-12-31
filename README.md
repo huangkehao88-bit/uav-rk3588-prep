@@ -43,6 +43,7 @@ uav-rk3588-prep/
 │   ├── rk3588-npu.md          # ONNX→RKNN→模拟器→板端 的完整链路、量化坑、该测哪些数字
 │   ├── rk3588-deploy-traps.md # ★ 实测踩到的坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢/构建环境
 │   ├── ros2-uav.md            # ROS2 里做无人机视觉节点的架构、话题设计、SITL 路线
+│   ├── sitl-setup.md          # ★ ArduPilot SITL 编译/启动全程 + 5 个坑（libcanard / 数据流 / 纹理方向）
 │   └── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端
 ├── ros2_ws/                   # ★ 上板用的 ROS2 包（colcon build 后 ros2 launch 即可）
 │   └── src/uav_detector/      # 节点 + core.py（唯一一份推理实现）+ launch + 参数文件
@@ -51,6 +52,8 @@ uav-rk3588-prep/
 │   ├── 20-ros2.sh             # ROS2 Humble + 常用包
 │   ├── 30-rknn.sh             # RKNN-Toolkit2（pip 装，含 python venv）
 │   ├── 40-sitl.sh             # ArduPilot SITL（可选，吃资源）
+│   ├── 70-bag-replay.sh       # rosbag 录制 + 回放（验端到端延迟用）
+│   ├── 91-demo-bag.sh         # 一键：检测节点 + bag 回放 + rqt 看画面
 │   ├── 50-yolo-to-rknn.sh     # ★ 一条命令：权重→ONNX→拆输出头→RKNN INT8→三路验证
 │   ├── 90-demo-ui.sh          # ★ 桌面演示：图像源 + 检测节点 + 实时看板，一屏看完整链路
 │   └── verify_env.sh          # 逐项自检，输出一张「已就绪/缺什么」的表
@@ -170,17 +173,22 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 1× 回放端到端 38–76 ms）；`respawn=True` 实测杀掉节点 2 秒后自动拉起；
 `scripts/91-demo-bag.sh` 一键三窗可视化。详见 `docs/results.md`「第 3 周验收」。
 
-### 第 4 周：仿真联调（可选但加分）⬜
+### 第 4 周：仿真联调（可选但加分）✅
 
-- `40-sitl.sh` 装 PX4 SITL + Gazebo，`mavros` 或 `mavsdk` 拿到位姿/图像。
-- 把检测结果接进「目标跟踪 → 生成期望航向/云台角」这一层（先做最简单的 PID）。
-- 验收：Gazebo 里飞机能跟着检测框转（或者哪怕只是打印期望指令序列）。
+- 走 **ArduPilot SITL**（不用 Gazebo，8 GB 虚拟机才跑得动），`pymavlink` 直连，不依赖 MAVProxy/QGC。
+- 检测结果接进「目标定位 → 期望速度」这一层：合成俯视画面 → YOLO → 反算地面坐标 → `SET_POSITION_TARGET_LOCAL_NED`。
+- 验收：起飞到 20 m，从 (0,0) 自主飞向 (8,6) 的地面目标，**58 步 / 约 6 s 收敛**，目标稳定在画面中心 ±0.4 m。
 
-**⬜ 尚未跑通**：走的是 ArduPilot SITL（不用 Gazebo，8 GB 虚拟机才跑得动），当前卡在
-`modules/DroneCAN/libcanard` 子模块为空（Gitee 镜像浅克隆导致），已修好其余 5 个子模块。
+![视觉伺服闭环](docs/assets/sitl_servo.png)
 
-**四周后你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本。
-这三样东西写简历、向老板汇报、面试时讲「我怎么把模型落到板子上」都够用了。
+**✅ 已跑通**（2026-12-31）。卡了很久的 `modules/DroneCAN/libcanard` 子模块为空，
+补一句 `git clone --depth 1 https://github.com/dronecan/libcanard.git` 就解决，编译只要 1 分半。
+完整过程、5 个坑、复现命令见 `docs/sitl-setup.md`，结果与局限见 `docs/results.md`「第 4 周」。
+
+脚本：`examples/sitl_probe.py`（连通性）、`sitl_fly.py`（起飞/悬停）、`sitl_vision_servo.py`（闭环）。
+
+**四周后你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本、
+外加一条「检测 → 决策 → 控制」的闭环。写简历、向老板汇报、面试时讲「我怎么把模型落到板子上」都够用了。
 
 ## 提需求清单（老板说有什么需求就提，这些值得提）
 
@@ -212,3 +220,4 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 ## 许可
 
 自己用的资料，随便改。
+
