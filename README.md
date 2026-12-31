@@ -158,15 +158,17 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 逐层耗时必须等板子。替代：`examples/ort_profile.py` 给出 CPU 侧算子占比
 （Conv 53%、layout reorder 29%、检测头 DFL Transpose 单点 11.5 ms），方向可用、绝对值不可引用。
 
-### 第 3 周：ROS2 封装 ⚠️
+### 第 3 周：ROS2 封装 ✅
 
 - `colcon` 建工作空间，把检测封装成节点：订阅 `sensor_msgs/Image`（或 `CompressedImage`），发布
   `vision_msgs/Detection2DArray` 或自定义 bbox 数组。
 - 用一段公开视频转成 `rosbag2` 回放（`ros2 bag record` / `ros2 bag play`），验证端到端延迟。
 - 验收：`ros2 topic hz` 能看到稳定输出；节点崩溃能自动重启（`respawn`）。
 
-**已完成**：`ros2_ws/uav_detector` 包（`colcon build` + `ros2 launch` 通过，整图 34 ms / 切片 176 ms，
-`/detections` 稳定发布）。**⚠️ 还差**：rosbag2 录像回放（现在用的是图片目录直发）、launch 里没开 `respawn`。
+**已完成**：`ros2_ws/uav_detector` 包（`colcon build` + `ros2 launch` 通过，整图 40–51 ms / 20–25 FPS，
+`/detections` 稳定发布）；`scripts/70-bag-replay.sh` 录制 + 回放闭环（29.9 MiB / 42 帧 / 11.57 s，
+1× 回放端到端 38–76 ms）；`respawn=True` 实测杀掉节点 2 秒后自动拉起；
+`scripts/91-demo-bag.sh` 一键三窗可视化。详见 `docs/results.md`「第 3 周验收」。
 
 ### 第 4 周：仿真联调（可选但加分）⬜
 

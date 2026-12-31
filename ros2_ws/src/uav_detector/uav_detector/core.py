@@ -93,6 +93,29 @@ class RknnBackend:
                                 self.conf, self.iou)
 
 
+def grid_windows(w: int, h: int, nx: int, ny: int, overlap: float = 0.2):
+    """把 w×h 均匀铺成 nx×ny 个带重叠的窗口，保证完全覆盖整幅图。"""
+    ww = int(round(w / (nx - overlap * (nx - 1))))
+    wh = int(round(h / (ny - overlap * (ny - 1))))
+    xs = [int(round(x)) for x in np.linspace(0, max(w - ww, 0), nx)]
+    ys = [int(round(y)) for y in np.linspace(0, max(h - wh, 0), ny)]
+    return [(x, y, min(x + ww, w), min(y + wh, h)) for y in ys for x in xs]
+
+
+def _merge_cross_window(found: list[Box], iou: float) -> list[Box]:
+    """跨窗口 NMS：同一个目标常在两个窗口的重叠区各被检测一次，必须合并。"""
+    if not found:
+        return []
+    found = sorted(found, key=lambda b: b.score, reverse=True)
+    out: list[Box] = []
+    for b in found:
+        arr = np.array([b.x1, b.y1, b.x2, b.y2])
+        if not any(k.cls == b.cls and _iou(np.array([k.x1, k.y1, k.x2, k.y2]), arr) > iou
+                   for k in out):
+            out.append(b)
+    return out
+
+
 class TiledBackend:
     """切片推理：把大图切成 nx×ny 个带重叠的窗口，各自缩放到 imgsz 再推理，最后合并。
 
@@ -111,12 +134,7 @@ class TiledBackend:
         self.conf, self.iou = conf, iou
 
     def windows(self, w: int, h: int):
-        """均匀铺窗口，保证完全覆盖。overlap 是相邻窗口的重叠比例。"""
-        ww = int(round(w / (self.nx - self.overlap * (self.nx - 1))))
-        wh = int(round(h / (self.ny - self.overlap * (self.ny - 1))))
-        xs = [int(round(x)) for x in np.linspace(0, max(w - ww, 0), self.nx)]
-        ys = [int(round(y)) for y in np.linspace(0, max(h - wh, 0), self.ny)]
-        return [(x, y, min(x + ww, w), min(y + wh, h)) for y in ys for x in xs]
+        return grid_windows(w, h, self.nx, self.ny, self.overlap)
 
     def infer(self, bgr: np.ndarray) -> list[Box]:
         h, w = bgr.shape[:2]
@@ -124,18 +142,65 @@ class TiledBackend:
         for x0, y0, x1, y1 in self.windows(w, h):
             for b in self.backend.infer(bgr[y0:y1, x0:x1]):
                 found.append(Box(b.x1 + x0, b.y1 + y0, b.x2 + x0, b.y2 + y0, b.score, b.cls))
-        if not found:
-            return []
+        return _merge_cross_window(found, self.iou)
 
-        # 跨窗口 NMS：按分数降序，同类 IoU 超阈值即视为同一个目标
-        found.sort(key=lambda b: b.score, reverse=True)
-        out: list[Box] = []
-        for b in found:
-            arr = np.array([b.x1, b.y1, b.x2, b.y2])
-            if not any(k.cls == b.cls and _iou(np.array([k.x1, k.y1, k.x2, k.y2]), arr) > self.iou
-                       for k in out):
-                out.append(b)
-        return out
+
+class TiledVerifyBackend:
+    """整图先跑一遍，只对「看起来漏了」的格子二次切片。
+
+    动机来自实测：2×2 切片召回 +27 个点，但耗时 ×4.2，板端会把 30 FPS 打到 7 FPS。
+    而大部分格子（天空、地面、纯背景）根本不需要第二遍。所以：
+
+      1. 整图推理一次（便宜）；
+      2. 把图分成 nx×ny 个格子，逐格算「已被整图结果覆盖的面积比」；
+      3. 覆盖比 < min_cover 的格子（含空白格）才 crop 出来放大重跑；
+      4. 整图结果 + 补跑结果一起做跨窗口 NMS。
+
+    代价从 4.2× 降到 1 + (补跑格数 / nx·ny) × 4.2×，实测补跑比例是关键指标
+    （`tiles_last` 每次推理后更新，节点会把它打出来）。
+    风险也要说清楚：整图已经检出大目标、但漏了小目标的格子，覆盖比可能仍然很高 →
+    这类格子不会被补跑。所以 `min_cover` 要调，而且它救不了「框大且密」的场景。
+    """
+
+    def __init__(self, backend, nx: int = 2, ny: int = 2, overlap: float = 0.2,
+                 conf: float = 0.25, iou: float = 0.45, min_cover: float = 0.5):
+        self.backend = backend
+        self.nx, self.ny = nx, ny
+        self.overlap, self.conf, self.iou = overlap, conf, iou
+        self.min_cover = min_cover
+        self.tiles_last = 0          # 上一帧实际补跑的格子数
+        self.planned_last = 0        # 格子总数
+
+    def infer(self, bgr: np.ndarray) -> list[Box]:
+        h, w = bgr.shape[:2]
+        base = self.backend.infer(bgr)
+        wins = grid_windows(w, h, self.nx, self.ny, self.overlap)
+        self.planned_last = len(wins)
+
+        need: list[tuple[int, int, int, int]] = []
+        for x0, y0, x1, y1 in wins:
+            area = max((x1 - x0) * (y1 - y0), 1)
+            covered = 0.0
+            for b in base:
+                cx, cy = (b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2
+                if not (x0 <= cx < x1 and y0 <= cy < y1):
+                    continue
+                # 只用落在本格里的那部分框面积，避免一个跨格大框把整格算成"已覆盖"
+                ix = max(0.0, min(b.x2, x1) - max(b.x1, x0))
+                iy = max(0.0, min(b.y2, y1) - max(b.y1, y0))
+                covered += ix * iy
+            if covered / area < self.min_cover:
+                need.append((x0, y0, x1, y1))
+
+        self.tiles_last = len(need)
+        if not need:
+            return base
+
+        found = list(base)
+        for x0, y0, x1, y1 in need:
+            for b in self.backend.infer(bgr[y0:y1, x0:x1]):
+                found.append(Box(b.x1 + x0, b.y1 + y0, b.x2 + x0, b.y2 + y0, b.score, b.cls))
+        return _merge_cross_window(found, self.iou)
 
 
 def postprocess_yolo(pred: np.ndarray, r: float, left: int, top: int, w: int, h: int,

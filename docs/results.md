@@ -90,6 +90,46 @@
 
 **还缺的一块**：以上用的是 COCO 地面视角图，不是无人机视角。等真实素材或 VisDrone 到位要重跑 `--det-compare`，因为域不匹配会直接反映在量化误差上。
 
+## 第 3 周验收：rosbag2 回放闭环 + respawn（2026-12-31）★★★★★
+
+第 3 周的验收标准是两条：`ros2 topic hz /detections` 能看到稳定输出，节点崩了能自动重启。
+两条都在虚拟机上实测过了，脚本 `scripts/70-bag-replay.sh`（录制+回放）和 `scripts/91-demo-bag.sh`（可视化三窗）。
+
+**① rosbag2 录制/回放链路**：用 `video_publisher` 发 `~/datasets/test40` 的图，录 12 秒得
+**29.9 MiB / 42 条消息 / 11.57 s**（约 3.6 Hz，含 640×480 BGR 的原始图）。回放接到检测节点，
+`use_sim_time:=true` + `ros2 bag play --clock 100`，链路通，`/detections` 有输出。
+
+**② respawn**：`ros2 launch` 里给节点加了 `respawn=True, respawn_delay=2.0`。实测 `pkill -f detector_node` 之后
+launch 日志出现 `process has died ... exit code 1` → 2 秒后 `process started with pid [新pid]`，
+`ros2 node list` 里节点名还在。**这条过了**。
+
+**③ 端到端延迟：测法比数字重要，先把坑写清楚。**
+
+| 回放方式 | 端到端（stamp→出框） | 能不能信 |
+|---|---|---|
+| `--clock`, 10× 倍速 | 919–1269 ms | **不能**。倍速播放时消息在队列里堆积，`now - stamp` 把排队时间也算进去了 |
+| `--clock`, 1× 原速 | 38–76 ms | 可用（仍含 DDS 传输 + 反序列化） |
+
+**结论**：**测延迟必须 1× 回放 + `use_sim_time`**。倍速只适合快速验证功能通不通，任何用它测出来的延迟都是假的。
+
+**④ 顺手抓到的性能问题（比数字更值钱）**：节点默认把带框图发到 `/detections/image`，
+一帧 640×480 BGR 是 0.9 MB，等于每帧多一次 0.9 MB 的 DDS 往返。实测显示端 FPS 从 **3+ 掉到 0.8**。
+改成「节点只发框（`/detections`，几 KB），显示端订阅原始图自己画」之后恢复正常。
+**launch 里 `annotate_topic` 默认改成空**，需要看图才显式打开——板端同样受益，NPU 省下的时间不该喂给一次图像拷贝。
+
+**⑤ 虚拟机上跑出来的真实吞吐**（CPU onnxruntime，整图 640）：
+
+| 指标 | 值 |
+|---|---|
+| 单帧推理 | 40–51 ms（19.8–24.8 FPS） |
+| 平均框数 | 3.8–4.9 框/帧 |
+| bag 1× 回放时 `/camera/image_raw` | 1.3–1.6 Hz（8 vCPU 同时跑 bag play + 检测，被抢） |
+
+因为输入只有 1.3–1.6 Hz，检测 20+ FPS 其实**跟得上**，`/detections` 的 hz 抖动来自上游不是检测端。
+
+**截图**：`assets/demo_bag.png`（左边检测节点日志 + 右边 rqt 看 `/detections/image`）、
+`assets/demo_detect.png`（rqt 全屏，盆栽 0.28 / 浴缸 0.90）。
+
 ## 三方对比：FP32 ONNX / 浮点 RKNN / INT8 RKNN（2026-12-31）★★★★★
 
 同一份 `yolo11n_640_split.onnx`、同一测试集（40 张 / 170 框）、同一后处理：

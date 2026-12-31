@@ -23,15 +23,25 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("iou", default_value="0.45"),
         DeclareLaunchArgument("tile", default_value="0",
                               description="0=整图；2=2×2 切片（召回 +27pt，耗时 ×4）"),
+        DeclareLaunchArgument("tile_mode", default_value="grid",
+                              description="grid=全部切片；verify=只补跑覆盖不足的格子"),
+        DeclareLaunchArgument("min_cover", default_value="0.5",
+                              description="verify 模式：格内已被检出框覆盖多少面积才算够了"),
         DeclareLaunchArgument("tile_overlap", default_value="0.2"),
         DeclareLaunchArgument("image_topic", default_value="/camera/image_raw"),
-        DeclareLaunchArgument("annotate_topic", default_value="/detections/image"),
+        # 默认不发布带框大图：一帧 0.9 MB，多一次往返就会把回放链路的帧率压掉一半以上。
+        # 需要看图就给 annotate_topic:=/detections/image，让 live_view --legacy 去显示。
+        DeclareLaunchArgument("annotate_topic", default_value="",
+                              description="留空=不发带框图（省一次大图传输）；填话题名则发布"),
     ]
     params = {k: LaunchConfiguration(k) for k in
-              ("backend", "model_path", "imgsz", "conf", "iou", "tile",
-               "tile_overlap", "image_topic", "annotate_topic")}
+              ("backend", "model_path", "imgsz", "conf", "iou", "tile", "tile_mode",
+               "min_cover", "tile_overlap", "image_topic", "annotate_topic")}
 
     return LaunchDescription(args + [
+        # respawn：节点挂了自动拉起。无人机落地现场没人会去按重启，
+        # 检测节点崩一次等于整趟飞行白飞。
         Node(package="uav_detector", executable="detector_node", name="detector_node",
-             output="screen", parameters=[params]),
+             output="screen", parameters=[params],
+             respawn=True, respawn_delay=2.0),
     ])

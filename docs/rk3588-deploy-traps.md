@@ -147,6 +147,67 @@ head -1 install/uav_detector/lib/uav_detector/detector_node  # 确认 shebang
 
 ---
 
+## 坑 6：倍速回放测出来的「端到端延迟」是假的
+
+**现象**：`ros2 bag play --clock 100 --rate 10` 回放，检测节点报端到端 919–1269 ms，看着像整条链路很慢。
+改成 `--rate 1` 同一段 bag，同一个节点报 38–76 ms。
+
+**根因**：倍速回放时消息生产速度远超消费速度，帧在订阅队列里排队；`now - stamp` 把**排队时间**也算进了延迟。
+另一处必须同时满足的条件是 `use_sim_time:=true`：bag 里存的是「录制那一刻」的绝对 stamp，回放时若用系统时间减它，
+会得到几分钟的假延迟（仿真时钟和 bag 时间才是同一时基）。
+
+**修法**：测延迟只用 1× 回放 + `--clock` + 节点 `use_sim_time:=true`。倍速只用来快速验证功能通不通。
+脚本 `scripts/70-bag-replay.sh` 默认就是 `RATE=1`。
+
+**检查手段**：如果端到端数字和单帧推理耗时对不上（比如端到端 38 ms 但推理 100 ms），先怀疑时基和排队，不要怀疑模型。
+
+---
+
+## 坑 7：多传一次 0.9 MB 的大图，帧率直接掉到 1/4
+
+**现象**：节点同时发布 `/detections/image`（画好框的图），显示端订阅它，实测显示帧率只有 0.8 FPS；
+把节点改成只发 `/detections`（几 KB 的框数组）、显示端订阅原始图自己画，帧率回到 3+ FPS。
+
+**根因**：一帧 640×480 BGR = 0.9 MB，走 DDS 要序列化 + 反序列化一遍。这属于「看起来没成本」的开销：
+代码里只是多一个 publish，实际是每帧多一次近 1 MB 的拷贝。板端更亏——NPU 省下的那几十毫秒会被这次拷贝吃回去。
+
+**修法**：`launch` 的 `annotate_topic` 默认留空（不发布带框图），要看图再显式打开；
+可视化端（`rqt_image_view` 或 `live_view`）订阅原始图 + 检测框自己合成。
+
+**检查手段**：`ros2 topic bw /detections/image` 看带宽；帧率上不去先算「字节数 × 帧率」是否已超过链路能力。
+
+---
+
+## 坑 8：这个环境里 `cv2.imshow` 窗口会让进程无输出退出
+
+**现象**：`python3 examples/live_view.py` 起得来、进程一度存在，随后无声退出，退出码 0，
+`-X faulthandler` 也抓不到栈，日志文件是空的。同时 `cv2.namedWindow` 之后如果调
+`cv2.moveWindow` / `cv2.resizeWindow`，进程会立刻死（X 错误不会被 Python 捕获）。
+
+**定性**：Ubuntu 22.04 桌面（GNOME/mutter，X11）+ OpenCV 4.5.4 的 HighGUI 在这个组合下不稳定，
+且失败方式极不友好（无栈、无日志）。**不是代码逻辑问题**。
+
+**修法**：可视化换 `rqt_image_view`（ROS 官方 Qt 工具，`ros2 run rqt_image_view rqt_image_view /detections/image`），
+`live_view.py` 保留但去掉 `moveWindow/resizeWindow`，窗口位置交给外部 `wmctrl`。
+
+**检查手段**：任何「进程莫名消失且无日志」的 GUI 程序，先用 `cv2.imshow` 的最小例子（20 行）验证环境，
+再回来怀疑业务代码。
+
+---
+
+## 坑 9：`set -u` 会让 ROS 2 的 `setup.bash` 直接失败
+
+**现象**：脚本第一行 `set -euo pipefail`，`source /opt/ros/humble/setup.bash` 报
+`AMENT_TRACE_SETUP_FILES: unbound variable`，脚本立刻退出。
+
+**根因**：ROS 2 的 setup 脚本引用了若干「可能没定义」的变量（`AMENT_TRACE_SETUP_FILES` 等），
+在 `nounset` 下属于错误。
+
+**修法**：脚本里不要用 `set -u`，只留 `set -o pipefail`；或在 source 前后临时 `set +u` / `set -u`。
+`scripts/70-bag-replay.sh`、`scripts/91-demo-bag.sh` 都是按这个规则写的。
+
+---
+
 ## 一页速查
 
 | 症状 | 先查什么 | 修法 |
@@ -156,3 +217,8 @@ head -1 install/uav_detector/lib/uav_detector/detector_node  # 确认 shebang
 | 掉少量框 | 分数是不是贴阈值 | 阈值下调 / 检测头 fp16 / 换域内校准集 |
 | 话题频率上不去 | 单帧字节数 × 帧率 | best-effort QoS、compressed、共享内存 |
 | 节点起来就挂、import 报错 | console script 的 shebang 指向哪个 python | 运行时依赖装进系统 python，重 build |
+| 端到端延迟大得离谱 | 回放倍速 / 有没有 use_sim_time | 1× 回放 + `--clock` + `use_sim_time:=true` |
+| 显示端帧率只有 1/4 | 是否在传带框大图 | 只发框，显示端自己合成 |
+| GUI 程序无日志消失 | 是不是 `cv2.imshow` | 换 `rqt_image_view` |
+| 脚本 source ROS 就退出 | 有没有 `set -u` | 去掉 nounset |
+
