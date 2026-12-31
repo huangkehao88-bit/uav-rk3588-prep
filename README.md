@@ -132,31 +132,50 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 ## 四周路线（和你原来的 12 周打法对齐）
 
-### 第 1 周：环境 + 基线
+> 状态：`✅` 已在虚拟机上完成并有实测数字 ｜ `⚠️` 部分完成（写清差什么） ｜ `⬜` 需要硬件
+
+### 第 1 周：环境 + 基线 ✅
 
 - 跑完 `10-base.sh`、`20-ros2.sh`、`30-rknn.sh`，`verify_env.sh` 全绿。
 - 装 `ultralytics`，下载 `yolo11n.pt`，导 ONNX（`opset=12`，`imgsz=640`），在 VM 上用 onnxruntime 跑单帧推理，**记录 FP32/CPU 延迟基线**。
 - 验收：能说清「这个模型多大、单帧多少 ms、输入输出张量什么形状」。
 
-### 第 2 周：RK3588 NPU 链路（本周最出成果）
+**已完成**：模型 5.4 MB（pt）/ 10.2 MB（ONNX），输入 `(1,3,640,640)` NCHW float32，
+输出两个张量 `(1,4,8400)` 框 + `(1,80,8400)` 分数（拆头后），单帧 28–43 ms（CPU，含前后处理）。
+详见 `docs/results.md`。
+
+### 第 2 周：RK3588 NPU 链路（本周最出成果）⚠️
 
 - `pip install rknn-toolkit2`，装 `onnx2rknn.py` 跑通：ONNX → float RKNN → INT8 RKNN。
 - 模拟器推理 + `eval_perf`，拿到**逐层耗时**，找出瓶颈层（通常是第一个 conv 或上采样）。
 - 量化前后精度对比（用 20–50 张图做校准集，比 mAP 或至少比检测框 IoU）。
 - 验收：一张表——FP32 ONNX vs float RKNN vs INT8 RKNN 的延迟/精度/模型体积，写进 `docs/results.md`。
 
-### 第 3 周：ROS2 封装
+**已完成**：float RKNN（7.55 MB，召回与 ONNX 完全一致 95.9%）→ INT8（4.98 MB，91.2%）全跑通，
+三行表已写进 `docs/results.md`；量化损失 −4.7 pt，校准集 40 张。
+**⚠️ `eval_perf` 做不到**：Toolkit 2.5.0 模拟器直接拒绝
+（`Not support in simulator environment, please set target in init_runtime`），
+逐层耗时必须等板子。替代：`examples/ort_profile.py` 给出 CPU 侧算子占比
+（Conv 53%、layout reorder 29%、检测头 DFL Transpose 单点 11.5 ms），方向可用、绝对值不可引用。
+
+### 第 3 周：ROS2 封装 ⚠️
 
 - `colcon` 建工作空间，把检测封装成节点：订阅 `sensor_msgs/Image`（或 `CompressedImage`），发布
   `vision_msgs/Detection2DArray` 或自定义 bbox 数组。
 - 用一段公开视频转成 `rosbag2` 回放（`ros2 bag record` / `ros2 bag play`），验证端到端延迟。
 - 验收：`ros2 topic hz` 能看到稳定输出；节点崩溃能自动重启（`respawn`）。
 
-### 第 4 周：仿真联调（可选但加分）
+**已完成**：`ros2_ws/uav_detector` 包（`colcon build` + `ros2 launch` 通过，整图 34 ms / 切片 176 ms，
+`/detections` 稳定发布）。**⚠️ 还差**：rosbag2 录像回放（现在用的是图片目录直发）、launch 里没开 `respawn`。
+
+### 第 4 周：仿真联调（可选但加分）⬜
 
 - `40-sitl.sh` 装 PX4 SITL + Gazebo，`mavros` 或 `mavsdk` 拿到位姿/图像。
 - 把检测结果接进「目标跟踪 → 生成期望航向/云台角」这一层（先做最简单的 PID）。
 - 验收：Gazebo 里飞机能跟着检测框转（或者哪怕只是打印期望指令序列）。
+
+**⬜ 尚未跑通**：走的是 ArduPilot SITL（不用 Gazebo，8 GB 虚拟机才跑得动），当前卡在
+`modules/DroneCAN/libcanard` 子模块为空（Gitee 镜像浅克隆导致），已修好其余 5 个子模块。
 
 **四周后你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本。
 这三样东西写简历、向老板汇报、面试时讲「我怎么把模型落到板子上」都够用了。

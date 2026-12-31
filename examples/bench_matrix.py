@@ -105,7 +105,7 @@ def evaluate(backend, imgs: list[Path], refs: dict[str, list[dict]], iou_thr: fl
             "ms_median": round(statistics.median(times), 1) if times else None}
 
 
-def build_rknn(onnx_path: Path, out_path: Path, calib_txt: Path):
+def build_rknn(onnx_path: Path, out_path: Path, calib_txt: Path | None, quant: bool = True):
     from rknn.api import RKNN
 
     rknn = RKNN(verbose=False)
@@ -113,7 +113,8 @@ def build_rknn(onnx_path: Path, out_path: Path, calib_txt: Path):
                 target_platform="rk3588", quantized_dtype="asymmetric_quantized-8",
                 optimization_level=3, disable_rules=DISABLE_RULES)
     assert rknn.load_onnx(model=str(onnx_path)) == 0, "load_onnx 失败"
-    assert rknn.build(do_quantization=True, dataset=str(calib_txt)) == 0, "build 失败"
+    assert rknn.build(do_quantization=quant,
+                      dataset=str(calib_txt) if quant else None) == 0, "build 失败"
     assert rknn.export_rknn(str(out_path)) == 0, "export_rknn 失败"
     assert rknn.init_runtime() == 0, "init_runtime 失败"
     return rknn
@@ -135,6 +136,8 @@ def main() -> None:
     ap.add_argument("--calib", required=True)
     ap.add_argument("--calib-limit", type=int, default=40, help="40 张足够；128 张不会更好（已实测一样）")
     ap.add_argument("--imgsz-list", default="640,512,416,320")
+    ap.add_argument("--dtypes", default="int8,fp",
+                    help="构建哪些 RKNN：int8（量化）、fp（不量化浮点，用来分离转换损失与量化损失）")
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--iou", type=float, default=0.45)
     ap.add_argument("--mosaic-meta", default=None)
@@ -157,21 +160,37 @@ def main() -> None:
                     "resolution": [], "mosaic": {}}
 
     # ---------- A. 分辨率消融 ----------
+    # dtypes：fp = 不量化的 RKNN（浮点，等价于"只转图不量化"的上限）；
+    # int8 = 量化模型。两个都跑，才能把"转换本身的损失"和"量化带来的损失"分开。
+    dtypes = [d.strip() for d in args.dtypes.split(",") if d.strip()]
     for s in sizes:
         onnx_split = onnx_dir / f"{args.stem}_{s}_split.onnx"
         if not onnx_split.exists():
             log(f"!! 缺 {onnx_split.name}，跳过 {s}")
             continue
+        r = {"imgsz": s}
+        r["fp32"] = evaluate(OnnxBackend(str(onnx_split), s, args.conf, args.iou), imgs, refs)
+
+        if "fp" in dtypes:
+            fp_path = onnx_dir / f"{args.stem}_{s}_rknnfp.rknn"
+            log(f"== {s}：构建浮点 RKNN（不量化）")
+            t0 = time.perf_counter()
+            rknn = build_rknn(onnx_split, fp_path, None, quant=False)
+            log(f"   构建 {time.perf_counter()-t0:.0f}s，{fp_path.stat().st_size/1024/1024:.2f} MB")
+            r["rknn_fp"] = evaluate(SimBackend(rknn, s, args.conf, args.iou), imgs, refs)
+            r["rknn_fp"]["size_mb"] = round(fp_path.stat().st_size / 1024 / 1024, 3)
+            log(f"   浮点 RKNN 召回 {r['rknn_fp']['recall']*100:.1f}%")
+            rknn.release()
+
         rknn_path = onnx_dir / f"{args.stem}_{s}_int8.rknn"
         log(f"== {s}：构建 INT8 模型（校准 {args.calib_limit} 张）")
         t0 = time.perf_counter()
-        rknn = build_rknn(onnx_split, rknn_path, calib_txt)
+        rknn = build_rknn(onnx_split, rknn_path, calib_txt, quant=True)
         build_s = time.perf_counter() - t0
         log(f"   构建 {build_s:.0f}s，{rknn_path.stat().st_size/1024/1024:.2f} MB")
 
-        r = {"imgsz": s, "size_mb": round(rknn_path.stat().st_size / 1024 / 1024, 3),
-             "build_s": round(build_s, 1)}
-        r["fp32"] = evaluate(OnnxBackend(str(onnx_split), s, args.conf, args.iou), imgs, refs)
+        r.update({"size_mb": round(rknn_path.stat().st_size / 1024 / 1024, 3),
+                  "build_s": round(build_s, 1)})
         r["int8"] = evaluate(SimBackend(rknn, s, args.conf, args.iou), imgs, refs)
         log(f"   fp32 召回 {r['fp32']['recall']*100:.1f}% / {r['fp32']['ms_median']} ms"
             f" | INT8 召回 {r['int8']['recall']*100:.1f}% / {r['int8']['ms_median']} ms(模拟器)")
@@ -216,18 +235,30 @@ def main() -> None:
 
 
 def markdown(rep: dict) -> str:
+    has_fp = any("rknn_fp" in r for r in rep["resolution"])
     L = [
         f"测试集 {rep['n_test_img']} 张，基准 {rep['n_ref_box']} 个框"
         f"（官方 predict imgsz=640、conf>={rep['conf']}），`recall` = 命中 / 基准框数。",
         "",
-        "| 输入 | 模型大小 | fp32 召回 | fp32 耗时 | INT8 召回 | INT8 耗时(模拟器) | INT8 分数偏移 |",
-        "|---|---|---|---|---|---|---|",
     ]
-    for r in rep["resolution"]:
-        L.append(f"| {r['imgsz']} | {r['size_mb']:.2f} MB "
-                 f"| {r['fp32']['recall']*100:.1f}% | {r['fp32']['ms_median']:.0f} ms "
-                 f"| {r['int8']['recall']*100:.1f}% | {r['int8']['ms_median']:.0f} ms "
-                 f"| {r['int8']['dscore']:+.3f} |")
+    if has_fp:
+        L += ["| 输入 | FP32 ONNX 召回 | FP32 ONNX 耗时 | 浮点 RKNN 召回 | 浮点 RKNN 体积 "
+              "| INT8 召回 | INT8 体积 | 量化损失（INT8−浮点） |",
+              "|---|---|---|---|---|---|---|---|"]
+        for r in rep["resolution"]:
+            fp = r.get("rknn_fp", {})
+            L.append(f"| {r['imgsz']} | {r['fp32']['recall']*100:.1f}% | {r['fp32']['ms_median']:.0f} ms "
+                     f"| {fp.get('recall', 0)*100:.1f}% | {fp.get('size_mb', 0):.2f} MB "
+                     f"| {r['int8']['recall']*100:.1f}% | {r['size_mb']:.2f} MB "
+                     f"| {(r['int8']['recall']-fp.get('recall', 0))*100:+.1f} pt |")
+    else:
+        L += ["| 输入 | 模型大小 | fp32 召回 | fp32 耗时 | INT8 召回 | INT8 耗时(模拟器) | INT8 分数偏移 |",
+              "|---|---|---|---|---|---|---|"]
+        for r in rep["resolution"]:
+            L.append(f"| {r['imgsz']} | {r['size_mb']:.2f} MB "
+                     f"| {r['fp32']['recall']*100:.1f}% | {r['fp32']['ms_median']:.0f} ms "
+                     f"| {r['int8']['recall']*100:.1f}% | {r['int8']['ms_median']:.0f} ms "
+                     f"| {r['int8']['dscore']:+.3f} |")
     m = rep.get("mosaic")
     if m:
         L += ["", f"拼图实验（{m['n_img']} 张 {m['imgsz']} 输入，基准 {m['n_ref']} 框，"

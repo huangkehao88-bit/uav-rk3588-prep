@@ -90,7 +90,40 @@
 
 **还缺的一块**：以上用的是 COCO 地面视角图，不是无人机视角。等真实素材或 VisDrone 到位要重跑 `--det-compare`，因为域不匹配会直接反映在量化误差上。
 
-## 分辨率消融 + 小目标切片（2026-12-31）★★★★★
+## 三方对比：FP32 ONNX / 浮点 RKNN / INT8 RKNN（2026-12-31）★★★★★
+
+同一份 `yolo11n_640_split.onnx`、同一测试集（40 张 / 170 框）、同一后处理：
+
+| 形态 | 召回 | 模型体积 | 单帧耗时 | 说明 |
+|---|---|---|---|---|
+| FP32 ONNX（onnxruntime CPU） | **95.9%** | 10.2 MB | 28–43 ms | 基准参照；与官方 predict 差的 4pt 来自后处理细节（NMS 实现、边界取整） |
+| 浮点 RKNN（`build(do_quantization=False)`） | **95.9%** | 7.55 MB | 模拟器 185 ms（**不可引用**） | **转换零损失**：召回与 ONNX 完全相同，体积 −26% |
+| INT8 RKNN（40 张校准） | **91.2%** | 4.98 MB | 同上，不可引用 | 量化损失 **−4.7 pt**，体积再 −34%（相对 ONNX 共 −51%） |
+
+**这张表回答了两个不同的问题**：
+1. **转换（ONNX→RKNN）有没有损失？没有。** 浮点 RKNN 与 ONNX 召回完全一致（95.9% vs 95.9%），说明图优化、算子映射、输入 layout 都没引入偏差——出问题只可能是量化和后处理。
+2. **量化值不值？** 用 4.7 个点的召回换掉 34% 体积和（板端预期）数倍延迟，值。而且这 4.7 pt 全是"分数被压低、贴近阈值的框掉光"，把 `conf` 从 0.35 降到 0.25 能捞回一部分（见坑 3）。
+
+### 逐层耗时：模拟器做不了，替代方案是 CPU 侧算子占比
+
+`rknn.eval_perf()` 在 RKNN-Toolkit2 2.5.0 的模拟器环境下直接报错：
+`ValueError: Not support in simulator environment, please set target in init_runtime!`
+——**这意味着"找出 NPU 瓶颈层"这件事必须等板子，虚拟机里做不到**，任何号称在模拟器上跑出来的逐层耗时都不该信。
+
+能做的替代：`examples/ort_profile.py`（onnxruntime profiling，CPU 侧）：
+
+| 算子 | 占比 | 备注 |
+|---|---|---|
+| Conv | **53.0%** | 主干 + 检测头卷积，NPU 上同样是主项 |
+| ReorderOutput / ReorderInput | 20.8% + 8.2% = **29%** | NCHW↔NHWC layout 转换，**CPU 特有**，RKNN 里已融进算子 |
+| QuickGelu（SiLU） | 9.4% | YOLO11 的激活；NPU 上一般被 conv 吸收 |
+| Transpose | 7.3% | 其中检测头 `/model.23/dfl/Transpose_1` 单点 11.5 ms，是**单节点最慢** |
+| Concat | 4.8% | PAN 结构的多尺度拼接 |
+
+**读法**：CPU 上 Reorder 占 29% 是 onnxruntime 的实现开销，上 NPU 不存在；真正能迁移过去的判断是——
+**耗时集中在主干浅层 conv（`model.3`/`model.5` 各 6.5 ms）和检测头（`model.23` 的 cv2 分支 + DFL Transpose）**。
+所以板端若要提速，优先动检测头（把 DFL 换成 `reducesum` 或直接导出 decoded 输出），而不是砍主干通道——砍主干直接伤小目标。
+
 
 **要回答的问题**：板端到底该用 640 还是降到 416/320 换帧率？高空视角小目标掉得厉害怎么办？
 

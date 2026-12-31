@@ -59,10 +59,17 @@ else
 fi
 
 echo
-echo "===== 训练/推理侧（可选）====="
+echo "===== 训练/推理侧（可选，装在 yolo venv 里）====="
+YPY="${HOME}/venvs/yolo/bin/python"
 check "opencv (python)"   "python3 -c 'import cv2; print(cv2.__version__)'"
-check "ultralytics"       "python3 -c 'import ultralytics; print(ultralytics.__version__)'"
-check "torch"             "python3 -c 'import torch; print(torch.__version__, torch.cuda.is_available())'"
+# torch/ultralytics 是按需装在 venv 里的（3 GB，系统 python 不装），所以查 venv
+if [ -x "$YPY" ]; then
+  check "ultralytics (venv)" "PYTHONPATH= $YPY -c 'import ultralytics; print(ultralytics.__version__)'"
+  check "torch (venv)"       "PYTHONPATH= $YPY -c 'import torch; print(torch.__version__, \"cuda:\"+str(torch.cuda.is_available()))'"
+else
+  printf '  [缺失] %-26s %s\n' "yolo venv" "还没建（需要导 ONNX/换模型时才要，跑 50-board-link.sh 或手工建）"
+  FAIL=$((FAIL+1))
+fi
 
 echo
 echo "===== 仿真（可选）====="
