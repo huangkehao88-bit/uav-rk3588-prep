@@ -74,8 +74,8 @@ uav-rk3588-prep/
     └── ros2_detector_node.py  # 调试入口（不 build 也能跑；实现来自 ros2_ws 的包）
 ```
 
-**已经验证跑通的（2026-12-31，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（4.69 MB）+ 三路精度比对 +
-ROS2 端到端（`/detections` 正常发布，CPU 单帧 34 ms）+ 分辨率消融（640 是最优点，降分辨率是灾难）+
+**已经验证跑通的（2026-12-31，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（完整测试集那次 4.98 MB；更早 18 张图的小样本是 4.69 MB，别混用）+ 三路精度比对 +
+ROS2 端到端（`/detections` 正常发布，节点单帧 40–51 ms、端到端 38–76 ms）+ 分辨率消融（640 是最优点，降分辨率是灾难）+
 小目标切片（整图 64% → 切片 91%）。
 数字在 `docs/results.md`，坑在 `docs/rk3588-deploy-traps.md`。
 
@@ -88,7 +88,7 @@ cd ros2_ws && colcon build --packages-select uav_detector && source install/setu
 ros2 launch uav_detector detect.launch.py \
     model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx backend:=onnx
 
-# 板子：INT8 RKNN + 2×2 切片（召回 +23pt，耗时 ×5，见 results.md）
+# 板子：INT8 RKNN + 2×2 切片（召回 63% → 91%，+27pt，耗时 4.2×，见 results.md）
 ros2 launch uav_detector detect.launch.py \
     model_path:=$HOME/models/yolo11n_640_split_int8.rknn backend:=rknn tile:=2
 ```
@@ -184,7 +184,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 - 用一段公开视频转成 `rosbag2` 回放（`ros2 bag record` / `ros2 bag play`），验证端到端延迟。
 - 验收：`ros2 topic hz` 能看到稳定输出；节点崩溃能自动重启（`respawn`）。
 
-**已完成**：`ros2_ws/uav_detector` 包（`colcon build` + `ros2 launch` 通过，整图 40–51 ms / 20–25 FPS，
+**已完成**：`ros2_ws/src/uav_detector` 包（`colcon build` + `ros2 launch` 通过，整图 40–51 ms / 20–25 FPS，
 `/detections` 稳定发布）；`scripts/70-bag-replay.sh` 录制 + 回放闭环（29.9 MiB / 42 帧 / 11.57 s，
 1× 回放端到端 38–76 ms）；`respawn=True` 实测杀掉节点 2 秒后自动拉起；
 `scripts/91-demo-bag.sh` 一键三窗可视化。详见 `docs/results.md`「步骤 3 验收」。
@@ -310,11 +310,16 @@ ros2 launch uav_sim sitl_demo.launch.py \
 
 ## 和求职的关系（说实话）
 
-这个项目对求职的价值不在「无人机」三个字，而在下面这三句能被追问的细节：
+这个项目对求职的价值不在「无人机」三个字，而在下面这几句**经得起追问**的话。
+每句都标了「这句里的数字是我测过的」还是「还差一个实测」——**不要拿没测过的数字去面试**：
 
-- 「我把 YOLO 从 PyTorch 一路落到 RK3588 的 NPU 上，INT8 之后 mAP 掉 1.2 个点、延迟从 45 ms 降到 11 ms。」
-- 「我知道第一个 conv 在 RKNN 里为什么常被切到 CPU，怎么用 `eval_perf` 定位。」
-- 「ROS2 节点的端到端延迟里，图像反序列化占了 30%，我用零拷贝 `image_transport` 砍掉了它。」
+- 「我把 YOLO 从 PyTorch 落到 RK3588 的转换链路上：ONNX 10.2 MB → 浮点 RKNN 7.55 MB（召回零损失，95.9% vs 95.9%）→ INT8 4.98 MB（召回掉到 91.2%）。」✅ 数字都是测过的
+  「板端单帧延迟多少？」——**这个还没测，等板子**。老实说没测，比编一个 11 ms 强。
+- 「我知道第一个 conv 在 RKNN 里为什么常被切到 CPU，也知道 `eval_perf` 在 Toolkit 2.5 的模拟器里为什么用不了（要 `init_runtime` 指定 target），所以逐层耗时只能等板子。」✅
+- 「ROS2 节点端到端 38–76 ms，其中推理只占 40–51 ms，剩下的在图像传输和反序列化；虚拟机上 loopback 的 DDS 吞吐（约 3 MB/s）就是天花板，上板要么 `image_transport` 压缩，要么 Fast DDS 共享内存。」✅ 这是测过的
+
+反面教材（我一开始真这么写过，已删）：「mAP 掉 1.2 个点、延迟从 45 ms 降到 11 ms」——
+量化实际掉 4.7 pt 不是 1.2，板端延迟根本还没测过。**编一个好看的数字，被追问一次就全崩。**
 
 这几句话对应的是**边缘 AI 部署岗 JD 里的原词**（模型压缩、量化、ONNX、RKNN/TensorRT、延迟功耗调优），
 比「做过无人机项目」值钱得多。所以这 5 步里 RKNN 链路（步骤 2）是重点，其余是配套。
@@ -322,6 +327,7 @@ ros2 launch uav_sim sitl_demo.launch.py \
 ## 许可
 
 自己用的资料，随便改。
+
 
 
 
