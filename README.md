@@ -88,7 +88,7 @@ cd ros2_ws && colcon build --packages-select uav_detector && source install/setu
 ros2 launch uav_detector detect.launch.py \
     model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx backend:=onnx
 
-# 板子：INT8 RKNN + 2×2 切片（召回 63% → 91%，+27pt，耗时 4.2×，见 results.md）
+# 板子：INT8 RKNN + 2×2 切片（召回 63.5% → 90.6%，+27pt，耗时 3.6–4.2×，见 results.md）
 ros2 launch uav_detector detect.launch.py \
     model_path:=$HOME/models/yolo11n_640_split_int8.rknn backend:=rknn tile:=2
 ```
@@ -327,6 +327,7 @@ ros2 launch uav_sim sitl_demo.launch.py \
 ## 许可
 
 自己用的资料，随便改。
+
 
 
 
