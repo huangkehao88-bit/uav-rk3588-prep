@@ -1,0 +1,28 @@
+# SITL 仿真默认参数（ros2 launch uav_sim sitl_demo.launch.py 会覆盖这里）
+#
+# 下面这几个数不是拍脑袋的，每个都对应 docs/ros2-servo.md 里的一个坑，
+# 改之前先看那一节，否则会出现「目标跟着飞机跑」「巡检永远走不完」这类诡异现象。
+sitl_bridge:
+  ros__parameters:
+    conn: "tcp:127.0.0.1:5760"
+    alt: 20.0
+ground_camera:
+  ros__parameters:
+    fov: 60.0
+    size: 640
+    ground_w: 24.0          # 纹理铺多宽（m），任务区半径要小于它的 1/2
+visual_servo:
+  ros__parameters:
+    fov: 60.0
+    size: 640
+    kv: 0.7                 # 速度 = kv · 距离，上限 vmax
+    vmax: 2.5
+    tolerance: 0.8          # 到达判定半径（m）
+    arrive_confirm: 3       # 连续几帧在圈内才算到（坑 4：防假到达）
+    patrol: true            # true=逐个巡访不重复；false=只追最近的一个
+    target_class: ""        # ""=任意类别；"bus,person"=只要这两类
+    match_dist: 4.0         # 同一目标的关联半径（m）（坑 3：给小了会反复重建目标）
+    smooth: 0.35            # 目标位置一阶低通系数（坑 1/3：抑制框抖动）
+    confirm_hits: 3         # 新目标要连续几帧出现才承认（抗误检）
+    max_range: 11.0         # 任务区半径（m），超出的检测直接丢（坑 2：防追幻影）
+    min_alt: 8.0            # 低于这个高度不处理：画面覆盖太小，反算坐标不可信

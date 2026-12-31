@@ -8,7 +8,7 @@
 
 ## 先明确一件事
 
-虚拟机里**能做完**和**做不完**的边界，决定这四周怎么排：
+虚拟机里**能做完**和**做不完**的边界，决定这几周怎么排：
 
 | 能做完（现在） | 做不完（必须等硬件） |
 |---|---|
@@ -44,9 +44,12 @@ uav-rk3588-prep/
 │   ├── rk3588-deploy-traps.md # ★ 实测踩到的坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢/构建环境
 │   ├── ros2-uav.md            # ROS2 里做无人机视觉节点的架构、话题设计、SITL 路线
 │   ├── sitl-setup.md          # ★ ArduPilot SITL 编译/启动全程 + 5 个坑（libcanard / 数据流 / 纹理方向）
-│   └── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端
+│   ├── ros2-servo.md          # ★ 4 节点仿真架构：话题表、一键命令、5 个坑、真机替换对照
+│   └── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端、多目标巡检
 ├── ros2_ws/                   # ★ 上板用的 ROS2 包（colcon build 后 ros2 launch 即可）
-│   └── src/uav_detector/      # 节点 + core.py（唯一一份推理实现）+ launch + 参数文件
+│   └── src/
+│       ├── uav_detector/      # 检测节点 + core.py（唯一一份推理实现）+ launch + 参数文件
+│       └── uav_sim/           # ★ 仿真闭环 4 节点：sitl_bridge / ground_camera / visual_servo / patrol_logger
 ├── scripts/
 │   ├── 10-base.sh             # 基础工具链（build-essential / cmake / python3-venv / 交叉编译）
 │   ├── 20-ros2.sh             # ROS2 Humble + 常用包
@@ -133,7 +136,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 每个脚本都可重复执行（先检查后安装，已装就跳过）。
 
-## 四周路线（和你原来的 12 周打法对齐）
+## 五周路线（和你原来的 12 周打法对齐）
 
 > 状态：`✅` 已在虚拟机上完成并有实测数字 ｜ `⚠️` 部分完成（写清差什么） ｜ `⬜` 需要硬件
 
@@ -187,8 +190,37 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 脚本：`examples/sitl_probe.py`（连通性）、`sitl_fly.py`（起飞/悬停）、`sitl_vision_servo.py`（闭环）。
 
-**四周后你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本、
-外加一条「检测 → 决策 → 控制」的闭环。写简历、向老板汇报、面试时讲「我怎么把模型落到板子上」都够用了。
+### 第 5 周：ROS2 多节点化 + 多目标巡检 ✅
+
+第 4 周是一条脚本从头写到尾，上不了真机（相机、飞控、日志搅在一个进程里）。这一步拆成 4 个节点，
+并把「追一个目标」升级成「识别全部目标 → 逐个巡访 → 收工悬停」：
+
+| 节点 | 职责 | 对应真机上的什么 |
+|---|---|---|
+| `sitl_bridge` | pymavlink ↔ ROS2，状态机 EKF→ARM→TAKEOFF→FLYING | `mavros` |
+| `ground_camera` | 地面纹理 + 垂直俯视渲染，发图 + 内参 + **该帧位姿** | `v4l2_camera` / 真实相机 |
+| `visual_servo` | 像素→地面坐标、多目标关联、逐个巡访、发速度指令 | 一样的，换个外参 |
+| `patrol_logger` | 轨迹和目标画在纹理上，5 s 落盘 | 日志/回放 |
+
+```bash
+# SITL 要先起着（tmux 守护，见 docs/sitl-setup.md）
+ros2 launch uav_sim sitl_demo.launch.py \
+    texture:=$HOME/Projects/smoke_rknn/bus.jpg \
+    model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx \
+    alt:=20.0 conf:=0.5 target_class:=bus,person
+```
+
+**实测**：起飞 19.4 m → 确认 3 个目标（bus ×1、person ×2）→ 10 s 内逐个到达 → 打「巡检完成」后悬停；
+路径 20.99 m / 182 点，终点与最后目标偏差 < 0.5 m。
+
+![多目标巡检轨迹](docs/assets/ros2_patrol.png)
+
+架构与话题表、5 个坑（按帧位姿对齐 / 出界追幻影 / 关联断链 / 假到达 / 孤儿节点）、
+真机替换对照表都在 `docs/ros2-servo.md`。
+
+**五周后你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本、
+一条「检测 → 决策 → 控制」的闭环，外加一个多节点、能换硬件不改代码的仿真台架。
+写简历、向老板汇报、面试时讲「我怎么把模型落到板子上」都够用了。
 
 ## 提需求清单（老板说有什么需求就提，这些值得提）
 
@@ -215,9 +247,10 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 - 「ROS2 节点的端到端延迟里，图像反序列化占了 30%，我用零拷贝 `image_transport` 砍掉了它。」
 
 这几句话对应的是**边缘 AI 部署岗 JD 里的原词**（模型压缩、量化、ONNX、RKNN/TensorRT、延迟功耗调优），
-比「做过无人机项目」值钱得多。所以四周里第 2 周的 RKNN 链路是重点，第 1、3、4 周是配套。
+比「做过无人机项目」值钱得多。所以五周里第 2 周的 RKNN 链路是重点，第 1、3、4、5 周是配套。
 
 ## 许可
 
 自己用的资料，随便改。
+
 
