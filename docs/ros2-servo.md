@@ -126,8 +126,7 @@ source /opt/ros/humble/setup.bash
 | 起飞到 19.4 m 进入 FLYING | ~8 s |
 | 识别并确认的目标 | 3 个（bus ×1、person ×2） |
 | 全部巡访完成耗时 | 约 10 s（三个目标依次到达） |
-| 路径长度 / 轨迹点 | 9.79 m / 93 点（另一次 20.99 m / 182 点；同一条链路重复跑，路径长度会变，
-因为目标的反算位置随框抖动有几个分米到一米的差异，巡访顺序跟着变） |
+| 路径长度 / 轨迹点 | 9.84 m / 94 点（同配置重复跑稳定在 9.8–10.0 m；不限制类别时会到 21 m，因为多了误检目标要跑过去） |
 | 终点 | (−4.2, −9.2)，与最后一个目标偏差 < 0.5 m |
 | 收工行为 | 打一条「巡检完成：3 个目标全部到达，悬停待命」后悬停 |
 
@@ -189,6 +188,24 @@ source /opt/ros/humble/setup.bash
 
 修法：`pkill -9 arducopter; tmux kill-server`，或者干脆 `ros2 node list` 确认没残留再起。
 这是 `docs/rk3588-deploy-traps.md` 坑 10 的同一个病。
+
+### 坑 6：两个 `patrol_logger` 交替写同一个目录，图里的数字和 JSON 对不上
+
+现象：`patrol_summary.json` 写的是 `94 点 / 3 目标`，但同一时刻的 `patrol_track.png` 底部却印着
+`pts=272 targets=7`——图和数据是两个不同进程写的，谁都"对"，但放在一起就是错的。
+更坑的是这种错会被直接推到 GitHub 的 README 里，读者看到图文矛盾。
+
+原因：上一轮 `ros2 launch` 的子进程在 `tmux kill-server` 之后变成孤儿继续跑（launch 死了，节点没死），
+新一轮又起了一个 `patrol_logger`，两个进程都往 `/tmp/servo_ros/` 每 5 秒写一次，最后写入者决定文件内容。
+
+修法（这条要养成习惯）：
+
+1. 起新一轮之前先 `pgrep -c -f patrol_logger`，不是 0/1 就先清；
+2. 或者每次给不同的 `out_dir`（`out_dir:=/tmp/servo_ros_$(date +%H%M)`），从根上避免互相覆盖；
+3. **取结果时图和 JSON 必须同一秒**——`ls -l --time-style=+%H:%M:%S` 对一下时间戳，
+   然后核对图底部印的 `pts= / targets=` 与 JSON 里的 `n_points / n_targets` 是否一致，不一致就是又有两个进程在写。
+
+我这一轮就是踩了这个：推上去的图是旧的 272 点版本，正文写的是新的 94 点，被当场指出来。
 
 ## 能证明什么 / 不能证明什么
 
