@@ -136,7 +136,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 每个脚本都可重复执行（先检查后安装，已装就跳过）。
 
-## 进度表：按步骤排（已完成 5 步，后 3 步等硬件）
+## 进度表：按步骤排（已完成 5 步 + 1 项补强，后 3 步等硬件）
 
 一张表看走到哪：
 
@@ -147,6 +147,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 3 | ROS2 检测节点 + bag 回放 | ✅ | 端到端 38–76 ms，respawn 生效 |
 | 4 | SITL 单目标视觉伺服 | ✅ | 58 步 / 6 s 收敛，偏差 < 0.4 m |
 | 5 | 4 节点 + 多目标巡访 | ✅ | 3 目标 10 s 内全部到达，路径 9.84 m |
+| 5b | 逐帧 jsonl + 节点录包 + 一页材料 | ✅ | 20 帧 jsonl / bag 9.4 MB；A4 单页 PDF |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -235,6 +236,34 @@ ros2 launch uav_sim sitl_demo.launch.py \
 
 架构与话题表、5 个坑（按帧位姿对齐 / 出界追幻影 / 关联断链 / 假到达 / 孤儿节点）、
 「怎么看界面」、真机替换对照表都在 `docs/ros2-servo.md`。
+
+### 5b. 可回溯：逐帧 jsonl + 节点内录包 ✅
+
+之前只有画面没有结构化日志，上板后出问题无法回溯。`detector_node` 加了四个参数：
+
+| 参数 | 作用 | 默认 |
+|---|---|---|
+| `jsonl_path` | 每帧一行 JSON：时间戳、推理耗时、端到端延迟、图尺寸、每个框的类名/分数/四角坐标 | 空（不写） |
+| `record_bag` | 节点自己起 `ros2 bag record`，退出时 SIGINT 让 `metadata.yaml` 落地 | `false` |
+| `bag_dir` | 包目录，空则 `bags/run-<时间戳>` | 空 |
+| `bag_topics` | 录哪些话题，逗号分隔 | 图像 + `/detections` |
+
+```bash
+ros2 run uav_detector detector_node --ros-args \
+    -p model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx \
+    -p jsonl_path:=/tmp/det.jsonl -p record_bag:=true -p bag_dir:=/tmp/bag-run
+```
+
+**实测**（`scripts/t5-verify.sh`，VM 上 10 Hz 喂 20 帧）：jsonl 21 行 / 16 KB（1 行 meta + 20 帧），
+帧行样例 `"infer_ms":91.82,"latency_ms":296.7,"boxes":[{"c":77,"name":"teddy bear","s":0.7206,...}]`；
+bag 落 9.4 MB，`/camera/image_raw` 17 条 + `/detections` 20 条，`metadata.yaml` 时长 10.24 s。
+类名靠新增的 `coco_names.py`（80 类，越界返回 `cls_<id>` 不抛异常）。
+
+![jsonl 与 bag 产物](docs/assets/step5_jsonl_bag.png)
+
+**一页对外材料**：`docs/one-pager.pdf` —— A4 单页，链路图 + 四个 KPI + 三张表 + 三条坑 + 闭环。
+面试官和导师不会读这份 README，那一页才是被看的东西。源文件 `docs/one-pager.html`，
+改完用 `msedge --headless --no-pdf-header-footer --print-to-pdf=docs/one-pager.pdf docs/one-pager.html` 重打。
 
 **走完这 5 步你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本、
 一条「检测 → 决策 → 控制」的闭环，外加一个多节点、能换硬件不改代码的仿真台架。
