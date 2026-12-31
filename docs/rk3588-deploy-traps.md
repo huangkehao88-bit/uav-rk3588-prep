@@ -1,4 +1,4 @@
-# RK3588 部署 YOLO 的四个坑（都在这台机器上实际踩过）
+# RK3588 部署 YOLO 的五个坑（都在这台机器上实际踩过）
 
 记录日期：2026-12-31。环境：Ubuntu 22.04 虚拟机 + rknn-toolkit2 2.5.0 + ultralytics 8.4.268 + torch 2.4.0+cpu。
 
@@ -115,6 +115,38 @@ INT8: 框坐标列均值 195.64 | 类分数最大 0.000 | >0.35 的锚点  0 个
 
 ---
 
+## 坑 5：colcon 构建用的 python ≠ 运行时用的 python，节点起不来
+
+**现象**：`colcon build` 成功、`ros2 node list` 里节点名出现了一下又消失，日志里是
+
+```
+File ".../core.py", line 58, in __init__
+    import onnxruntime as ort
+ModuleNotFoundError: No module named 'onnxruntime'
+```
+
+**根因**：ament_python 的 console script 在**构建那一刻**把解释器路径写死进 shebang（实测无论构建时有没有
+activate venv，都写成了 `#!/usr/bin/python3`）。转换阶段 onnxruntime 装在 `~/venvs/rknn` 里，
+而节点运行时用的是系统 python3，自然 import 不到。RKNN 侧同理：`rknnlite` 只在 venv 里，板上节点就起不来。
+
+**修法**：把「运行时依赖」和「转换/训练依赖」彻底分开管理。
+
+| 用途 | python 环境 | 装什么 |
+|---|---|---|
+| 运行节点（VM 和板子一致） | **系统 python3** | onnxruntime（VM）、rknn_toolkit_lite2（板）、opencv |
+| 转换 / 量化 / 训练 | venv（`yolo`、`rknn`） | ultralytics、torch、rknn-toolkit2 |
+
+```bash
+sudo pip3 install onnxruntime==1.18.1    # VM 上让系统 python 能跑 onnx 后端
+cd ros2_ws && colcon build --packages-select uav_detector   # 不用 activate 任何 venv
+head -1 install/uav_detector/lib/uav_detector/detector_node  # 确认 shebang
+```
+
+**检查手段**：节点起不来先看两处——`head -1` 那个 console script 的 shebang，以及
+`/usr/bin/python3 -c "import onnxruntime"`（或 `rknnlite`）是否成功。这两个都过，再去看模型路径。
+
+---
+
 ## 一页速查
 
 | 症状 | 先查什么 | 修法 |
@@ -123,3 +155,4 @@ INT8: 框坐标列均值 195.64 | 类分数最大 0.000 | >0.35 的锚点  0 个
 | 余弦 0.999 但没框 | 类别分数通道是否全 0 | 拆输出头，框/分数分开量化 |
 | 掉少量框 | 分数是不是贴阈值 | 阈值下调 / 检测头 fp16 / 换域内校准集 |
 | 话题频率上不去 | 单帧字节数 × 帧率 | best-effort QoS、compressed、共享内存 |
+| 节点起来就挂、import 报错 | console script 的 shebang 指向哪个 python | 运行时依赖装进系统 python，重 build |

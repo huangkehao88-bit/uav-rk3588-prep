@@ -69,14 +69,17 @@ def main() -> None:
     if args.verify:
         import onnxruntime as ort
 
-        x = np.random.rand(1, 3, 640, 640).astype(np.float32)
         s1 = ort.InferenceSession(str(src), providers=["CPUExecutionProvider"])
         s2 = ort.InferenceSession(str(dst), providers=["CPUExecutionProvider"])
         iname = s1.get_inputs()[0].name
+        # 输入尺寸从模型里读，别写死 640——多分辨率消融时会直接对不上
+        shape = s1.get_inputs()[0].shape
+        dims_in = [d if isinstance(d, int) and d > 0 else 640 for d in shape]
+        x = np.random.rand(*dims_in).astype(np.float32)
         full = s1.run(None, {iname: x})[0]
         box, cls = s2.run(None, {iname: x})
         err = float(np.abs(np.concatenate([box, cls], axis=1) - full).max())
-        print(f"验证：拆开再拼回，与原输出最大误差 {err:.2e} → "
+        print(f"验证（输入 {dims_in}）：拆开再拼回，与原输出最大误差 {err:.2e} → "
               + ("一致，可安全转换" if err < 1e-5 else "!! 不一致，别用"))
 
 

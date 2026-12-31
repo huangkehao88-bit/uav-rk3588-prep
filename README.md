@@ -41,9 +41,11 @@ RK3588 的转换工具链（RKNN-Toolkit2）官方就跑在 x86 Ubuntu 上，所
 uav-rk3588-prep/
 ├── docs/
 │   ├── rk3588-npu.md          # ONNX→RKNN→模拟器→板端 的完整链路、量化坑、该测哪些数字
-│   ├── rk3588-deploy-traps.md # ★ 实测踩到的四个坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢
+│   ├── rk3588-deploy-traps.md # ★ 实测踩到的坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢/构建环境
 │   ├── ros2-uav.md            # ROS2 里做无人机视觉节点的架构、话题设计、SITL 路线
-│   └── results.md             # 实测数据表（含真模型整链路验证结果）
+│   └── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端
+├── ros2_ws/                   # ★ 上板用的 ROS2 包（colcon build 后 ros2 launch 即可）
+│   └── src/uav_detector/      # 节点 + core.py（唯一一份推理实现）+ launch + 参数文件
 ├── scripts/
 │   ├── 10-base.sh             # 基础工具链（build-essential / cmake / python3-venv / 交叉编译）
 │   ├── 20-ros2.sh             # ROS2 Humble + 常用包
@@ -53,18 +55,42 @@ uav-rk3588-prep/
 │   ├── 90-demo-ui.sh          # ★ 桌面演示：图像源 + 检测节点 + 实时看板，一屏看完整链路
 │   └── verify_env.sh          # 逐项自检，输出一张「已就绪/缺什么」的表
 └── examples/
-    ├── detector_core.py       # 推理核心（letterbox + 双后端 + 分类别 NMS），不依赖 ROS
+    ├── detector_core.py       # 转发垫片 → ros2_ws 包里的 core.py（实现只留一份）
+    ├── make_ref.py            # 官方 predict 基准 + 多分辨率 ONNX 导出 + 拼图（小目标）素材
+    ├── bench_matrix.py        # ★ 分辨率消融 + 整图/切片对比，出表出 JSON
+    ├── plot_results.py        # 把 bench.json 画成三栏图
     ├── onnx2rknn.py           # ONNX→RKNN 转换 + 模拟器 + 余弦 + 框级对拍
     ├── split_yolo_head.py     # 把单输出拆成「框/分数」两个张量（INT8 必需）
     ├── check_detector.py      # 与官方 predict 逐框对拍 + 计时
     ├── dump_reference.py      # 导出官方 predict 结果当基准
     ├── video_publisher.py     # 图像源：视频/图片目录按固定频率发到 /camera/image_raw
     ├── live_view.py           # 实时看板：订阅 /detections/image，画面叠帧率与框数
-    └── ros2_detector_node.py  # ROS2 检测节点（后端 onnx / rknn 可切换）
+    └── ros2_detector_node.py  # 调试入口（不 build 也能跑；实现来自 ros2_ws 的包）
 ```
 
 **已经验证跑通的（2026-12-31，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（4.69 MB）+ 三路精度比对 +
-ROS2 端到端（`/detections` 正常发布，CPU 单帧 35.9 ms）。数字在 `docs/results.md`，坑在 `docs/rk3588-deploy-traps.md`。
+ROS2 端到端（`/detections` 正常发布，CPU 单帧 34 ms）+ 分辨率消融（640 是最优点，降分辨率是灾难）+
+小目标切片（整图 64% → 切片 91%）。
+数字在 `docs/results.md`，坑在 `docs/rk3588-deploy-traps.md`。
+
+## 上板怎么跑（`ros2_ws`）
+
+```bash
+cd ros2_ws && colcon build --packages-select uav_detector && source install/setup.bash
+
+# 虚拟机：ONNX + CPU
+ros2 launch uav_detector detect.launch.py \
+    model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx backend:=onnx
+
+# 板子：INT8 RKNN + 2×2 切片（召回 +23pt，耗时 ×5，见 results.md）
+ros2 launch uav_detector detect.launch.py \
+    model_path:=$HOME/models/yolo11n_640_split_int8.rknn backend:=rknn tile:=2
+```
+
+参数全在 `ros2_ws/src/uav_detector/config/board.yaml`（含为什么 `conf` 用 0.25、为什么保 640 不降分辨率）。
+**构建时的坑**：`colcon build` 用的 python 必须就是运行时那个——console script 的 shebang 在构建时固定，
+用系统 python 构建、又在 venv 里跑（或反过来），启动会直接 `ModuleNotFoundError: onnxruntime / rknnlite`。
+板端一律把 `rknn_toolkit_lite2` 装进系统 python，在本机也照这个来。
 
 ## 桌面演示：板子没到时怎么把链路跑给人看
 

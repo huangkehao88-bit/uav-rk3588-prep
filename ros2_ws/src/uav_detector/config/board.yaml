@@ -1,0 +1,16 @@
+# 板上跑法：INT8 RKNN + 2×2 切片
+# 依据 docs/results.md：640 上 INT8 召回 91.2%（相对 fp32 少 4.7pt）；
+# 整图 640 对小目标只捞回 63%，2×2 切片能到 87%，代价 4 倍推理耗时。
+# 若实测帧率不够，先退成 tile:=0（保帧率、丢小目标），不要降 imgsz——
+# 320 的召回只有 59%，比切片更亏。
+detector_node:
+  ros__parameters:
+    backend: rknn
+    model_path: /home/linaro/models/yolo11n_640_split_int8.rknn
+    imgsz: 640
+    conf: 0.25          # 分数偏移 -0.013，阈值别用 0.35
+    iou: 0.45
+    tile: 2
+    tile_overlap: 0.2
+    image_topic: /camera/image_raw
+    annotate_topic: /detections/image

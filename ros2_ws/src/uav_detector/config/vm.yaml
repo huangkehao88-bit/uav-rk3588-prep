@@ -1,0 +1,13 @@
+# 虚拟机跑法：ONNX fp32，后端 onnx（onnxruntime CPU）
+# ros2 run uav_detector detector_node --ros-args --params-file $(ros2 pkg prefix uav_detector)/share/uav_detector/config/vm.yaml
+detector_node:
+  ros__parameters:
+    backend: onnx
+    model_path: /home/hkh/Projects/smoke_rknn/yolo11n_640_split.onnx
+    imgsz: 640
+    conf: 0.25
+    iou: 0.45
+    tile: 0
+    tile_overlap: 0.2
+    image_topic: /camera/image_raw
+    annotate_topic: /detections/image
