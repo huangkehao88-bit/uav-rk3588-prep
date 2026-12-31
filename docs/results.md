@@ -307,7 +307,47 @@ COCO 拼图是不同场景硬拼的，测不了帧间相关性）。
 **代码**：切片实现在 `examples/detector_core.py::TiledBackend`（对任意后端可用，含跨窗口 NMS），实验脚本 `examples/bench_matrix.py`，一键复现 `scripts/60-bench-matrix.sh`。
 
 
+## 换一批没见过的图，阈值会不会崩（2026-12-31，无硬件）★★★★★
+
+前面所有精度数字都是在 `test40` 上得到的——而 `test40` 正是当初用来**调阈值**的那 40 张，
+等于自己考自己。这一步做个干净的泛化检验。
+
+**方法**：coco128 一共 128 张。`test40` 用了 40 张、`calib40`（量化校准）用了 40 张，
+剩下 **48 张从来没参与过任何测量**（脚本核过：与两个集合的交集都是 0）。
+用同一套代码跑（`examples/eval_recall.py`，和 bench 共用 `ros2_ws/src/uav_detector/uav_detector/core.py` 的实现，不另写一份）。
+
+![holdout 评测运行](assets/holdout_eval.png)
+
+| 集合 | 张数 | 参考框 | 检出 | 召回 | 命中率 | 说明 |
+|---|---|---|---|---|---|---|
+| `test40`（调阈值用的） | 40 | 170 | 168 | **95.9%** | 97.0% | 复现了 `bench640.json` 的 95.88%，**说明评测代码没写错** |
+| `holdout`（从没见过的） | 48 | 229 | 232 | **93.0%** | 91.8% | 泛化 gap **−2.9 pt** |
+| `holdout`，conf 降到 0.15 | 48 | 229 | 307 | **98.3%** | 73.3% | 召回 +5.3 pt，代价是多出 75 个框（+32%） |
+
+**结论**：
+
+1. **没有过拟合阈值。** 换成没见过的图只掉 2.9 个点，说明 95.9% 不是调出来的。
+2. **0.25 在 holdout 上偏保守。** 降到 0.15 召回能到 98.3%，但误检涨 32%。
+   无人机避障怕漏检，所以合理的组合是「检测端 0.15 + 跟踪端 `confirm_hits=3` 抗误检」——
+   这套机制 `visual_servo` 里已经有，不用新写。
+3. **漏检还是集中在框少的小图**（最差三张是 1/2、2/4、1/2），和切片实验的结论同向：
+   小目标是这套链路唯一的结构性短板。
+4. `test40` 能复现 95.9% 这件事本身就是这段代码的**回归测试**——以后动 `core.py`，先跑它。
+
+**复现**：
+
+```bash
+# 1) 参考框（yolo venv，需要 ultralytics）
+python examples/make_ref.py --weights yolo11n.pt --test ~/datasets/holdout \
+    --ref ~/holdout_refs.json --no-export --conf 0.25
+# 2) 召回（系统 python，只要 onnxruntime + opencv）
+python3 examples/eval_recall.py --model yolo11n_640_split.onnx \
+    --test ~/datasets/holdout --ref ~/holdout_refs.json --out holdout_bench.json
+```
+
+
 ---
+
 
 # 下面三张表是「板子到了再填」的模板，现在留空是故意的
 
