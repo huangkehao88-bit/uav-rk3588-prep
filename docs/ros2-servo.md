@@ -76,6 +76,42 @@ ros2 launch uav_sim sitl_demo.launch.py \
 `target_class` 留空 = 不限类别；写 `bus,person` = 只追这两类。
 产物在 `/tmp/servo_ros/`：`patrol_track.png`（轨迹画在纹理上）、`patrol_summary.json`。
 
+## 怎么看界面（不要只看日志）
+
+4 个节点都是无头进程，`ros2 launch` 之后终端只会刷文字。要"看见"在飞什么，得自己开窗：
+
+```bash
+# 桌面会话里（注意必须 source 环境，且要用桌面自己的 DISPLAY）
+export DISPLAY=:0 XAUTHORITY=$HOME/.Xauthority DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+source /opt/ros/humble/setup.bash
+/opt/ros/humble/lib/rqt_image_view/rqt_image_view /detections/image &
+```
+
+两个窗口就够：
+
+| 窗口 | 命令 | 看什么 |
+|---|---|---|
+| 检测画面 | `rqt_image_view /detections/image` | 相机渲染图 + 绿框，框跟着飞机移动 |
+| 伺服日志 | `tail -f /tmp/sim.log \| grep visual_servo` | 机位、目标列表、`✓` 标记、完成提示 |
+
+![运行界面](assets/ros2_ui.png)
+
+上图是同一时刻的两块：左上是 `rqt_image_view` 订 `/detections/image`（绿框是 YOLO 的输出），
+右下是 `visual_servo` 的实时日志——`机位 (-4.0,-9.0) h=20.0 | 3 个目标：#1bus ✓ #2person ✓ #4person ✓`，
+说明三个目标都巡完了、飞机停在那里悬停。
+
+**踩过的坑**（省得你重踩）：
+
+- `rqt_image_view` 直接敲命令会 `No such file or directory`——它不在 `PATH` 里，要么 `ros2 run rqt_image_view rqt_image_view`，要么写全路径。
+- 从 SSH 里 `nohup`/`setsid` 起的 GUI 进程会被会话收走（和 SITL 一个毛病）；要么走桌面 `gnome-terminal`，要么保持 SSH 前台连接。
+- 不 `source /opt/ros/humble/setup.bash` 会报 `ModuleNotFoundError: No module named 'rqt_gui'`——这是最容易误解成"没装"的错。
+- 相机话题用 `sensor_data`（BEST_EFFORT）发布，自己写订阅端不跟着降 QoS 会一条也收不到（`offline incompatible QoS ... RELIABILITY`）。
+- 虚拟机里别同时挂 `ros2 bag play`：bag 也在发 `/camera/image_raw`，会和 `ground_camera` 抢同一话题，画面变成 bag 里的图，看起来像"纹理读错了"。
+
+纯脚本版本：`examples/snap_servo.py` 每 2 s 存一张带框的画面，收敛后拼成 2×2 关键帧：
+
+![关键帧](assets/ros2_keyframes.png)
+
 ## 实测结果
 
 同一套代码跑 `target_class:=bus,person`、`alt:=20`、`conf:=0.5`：

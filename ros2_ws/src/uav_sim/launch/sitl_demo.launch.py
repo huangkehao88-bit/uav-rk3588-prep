@@ -36,6 +36,9 @@ def generate_launch_description() -> LaunchDescription:
         arg("min_alt", 8.0, "低于此高度不处理（反算坐标不可信）"),
         arg("conn", "tcp:127.0.0.1:5760", "MAVLink 连接串"),
         arg("out_dir", "/tmp/servo_ros", "巡检结果输出目录"),
+        # 带框的画面单独发一个话题：rqt_image_view 订它就能边飞边看，
+        # 但每帧 0.92 MB 在虚拟机 loopback 上是硬成本，只演示时开
+        arg("annotate_topic", "/detections/image", "带框画面话题，置空则不发（省带宽）"),
     ]
 
     bridge = Node(
@@ -53,7 +56,7 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[{"backend": LaunchConfiguration("backend"),
                      "model_path": LaunchConfiguration("model_path"),
                      "conf": LaunchConfiguration("conf"),
-                     "annotate_topic": ""}],       # 大图另发会吃带宽，画面在 rqt 里自己画
+                     "annotate_topic": LaunchConfiguration("annotate_topic")}],
     )
     servo = Node(
         package="uav_sim", executable="visual_servo", name="visual_servo", output="screen",

@@ -215,8 +215,13 @@ ros2 launch uav_sim sitl_demo.launch.py \
 
 ![多目标巡检轨迹](docs/assets/ros2_patrol.png)
 
+运行时开两个窗就能看全：`rqt_image_view /detections/image`（看到的画面 + 绿框）和
+`tail -f /tmp/sim.log | grep visual_servo`（机位、目标列表、`✓` 标记）。
+
+![运行界面](docs/assets/ros2_ui.png)
+
 架构与话题表、5 个坑（按帧位姿对齐 / 出界追幻影 / 关联断链 / 假到达 / 孤儿节点）、
-真机替换对照表都在 `docs/ros2-servo.md`。
+「怎么看界面」、真机替换对照表都在 `docs/ros2-servo.md`。
 
 **五周后你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本、
 一条「检测 → 决策 → 控制」的闭环，外加一个多节点、能换硬件不改代码的仿真台架。
