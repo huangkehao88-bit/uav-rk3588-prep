@@ -146,7 +146,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 2 | RKNN 转换 + 量化 | ⚠️ | INT8 4.98 MB / 精度 91.2%；逐层耗时模拟器不支持 |
 | 3 | ROS2 检测节点 + bag 回放 | ✅ | 端到端 38–76 ms，respawn 生效 |
 | 4 | SITL 单目标视觉伺服 | ✅ | 58 步 / 6 s 收敛，偏差 < 0.4 m |
-| 5 | 4 节点 + 多目标巡访 | ✅ | 3 目标 10 s 内全部到达，路径 21 m |
+| 5 | 4 节点 + 多目标巡访 | ✅ | 3 目标 10 s 内全部到达，路径 10–21 m |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -224,14 +224,14 @@ ros2 launch uav_sim sitl_demo.launch.py \
 ```
 
 **实测**：起飞 19.4 m → 确认 3 个目标（bus ×1、person ×2）→ 10 s 内逐个到达 → 打「巡检完成」后悬停；
-路径 20.99 m / 182 点，终点与最后目标偏差 < 0.5 m。
+路径约 10–21 m（93–182 个采样点，视巡访顺序而定），终点与最后目标偏差 < 0.5 m。
 
 ![多目标巡检轨迹](docs/assets/ros2_patrol.png)
 
 运行时开两个窗就能看全：`rqt_image_view /detections/image`（看到的画面 + 绿框）和
 `tail -f /tmp/sim.log | grep visual_servo`（机位、目标列表、`✓` 标记）。
 
-![运行界面](docs/assets/ros2_ui.png)
+![运行界面](docs/assets/ros2_run.png)
 
 架构与话题表、5 个坑（按帧位姿对齐 / 出界追幻影 / 关联断链 / 假到达 / 孤儿节点）、
 「怎么看界面」、真机替换对照表都在 `docs/ros2-servo.md`。
@@ -322,6 +322,8 @@ ros2 launch uav_sim sitl_demo.launch.py \
 ## 许可
 
 自己用的资料，随便改。
+
+
 
 
 
