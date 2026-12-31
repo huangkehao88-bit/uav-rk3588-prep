@@ -148,6 +148,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 4 | SITL 单目标视觉伺服 | ✅ | 58 步 / 6 s 收敛，偏差 < 0.4 m |
 | 5 | 4 节点 + 多目标巡访 | ✅ | 3 目标 10 s 内全部到达，路径 9.84 m |
 | 5b | 逐帧 jsonl + 节点录包 + 一页材料 | ✅ | 20 帧 jsonl / bag 9.4 MB；A4 单页 PDF |
+| 5c | 圆柱障碍避让（SITL 可验） | ✅ | 贴障余量 −1.44 m → **+1.11 m**，路径 1.79× |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -264,6 +265,34 @@ bag 落 9.4 MB，`/camera/image_raw` 17 条 + `/detections` 20 条，`metadata.y
 **一页对外材料**：`docs/one-pager.pdf` —— A4 单页，链路图 + 四个 KPI + 三张表 + 三条坑 + 闭环。
 面试官和导师不会读这份 README，那一页才是被看的东西。源文件 `docs/one-pager.html`，
 改完用 `msedge --headless --no-pdf-header-footer --print-to-pdf=docs/one-pager.pdf docs/one-pager.html` 重打。
+
+### 5c. 圆柱障碍避让 ✅
+
+之前是直线冲向目标，真机上必撞。现在有一条势场控制律：引力朝目标、靠近障碍时径向斥力、
+再叠一个**切向分量**（正对障碍时引力和斥力精确抵消，没有切向就停在原地不动，这是势场法最经典的坑）。
+
+```bash
+# 障碍是竖直圆柱 "n,e,r"，俯视下等价平面圆
+ros2 launch uav_sim sitl_demo.launch.py obstacles:="0,-3.0,1.5" avoid:=true
+# 出对照轨迹：同一组障碍，关掉避让，直线穿过去
+ros2 launch uav_sim sitl_demo.launch.py obstacles:="0,-3.0,1.5" avoid:=false
+```
+
+**实测**（SITL，障碍 (0,-3.0) r=1.5，目标 (0,-6.0)，只切换 `avoid`）：
+
+| `avoid` | 最小贴障余量 | 路径 | 穿过圆柱 |
+|---|---|---|---|
+| `false` | −1.44 m | 6.09 m | 是 |
+| `true` | **+1.11 m** | 10.9 m | 否 |
+
+![两轮轨迹对比](docs/assets/step6_avoid_sitl.png)
+
+加 `fixed_target:="n,e"` 可以绕过检测、直接飞一个固定坐标 —— 专门用来把「避让」变成唯一变量。
+这个参数是被逼出来的：同一张纹理图靠 YOLO 反算的目标位置每轮差 3–8 m，
+根因是 `visual_servo` 的初始高度被写成了 20 m（第一帧位姿到达前就通过了 `min_alt` 门限，
+拿假设高度反算实际 1–5 m 的画面），已修。细节见 `docs/results.md`「步骤 6」。
+
+调参不用开 SITL：`python3 examples/avoid_sim.py` 是控制律的纯数值复刻，1 秒跑完，用来扫 `k_rep` / 切向权重。
 
 **走完这 5 步你手上应该有**：一张部署对比表、一个能跑的 ROS2 检测节点、一套可复现的脚本、
 一条「检测 → 决策 → 控制」的闭环，外加一个多节点、能换硬件不改代码的仿真台架。

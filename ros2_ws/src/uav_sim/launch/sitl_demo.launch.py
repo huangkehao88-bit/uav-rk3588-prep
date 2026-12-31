@@ -3,6 +3,12 @@
 
     ros2 launch uav_sim sitl_demo.launch.py texture:=/path/bus.jpg alt:=20.0
 
+    # 开避让（障碍是竖直圆柱，俯视下等价平面圆）
+    ros2 launch uav_sim sitl_demo.launch.py obstacles:="0.5,-3.0,1.6" avoid:=true
+
+    # 同一组障碍、关掉避让，用来出对照轨迹
+    ros2 launch uav_sim sitl_demo.launch.py obstacles:="0.5,-3.0,1.6" avoid:=false
+
 前提：SITL 已经在跑（tmux new-session -d -s sitl "…arducopter…"），
 launch 只负责 ROS2 这一侧。要连第二个 SITL 实例改 portoffset。
 
@@ -39,6 +45,14 @@ def generate_launch_description() -> LaunchDescription:
         # 带框的画面单独发一个话题：rqt_image_view 订它就能边飞边看，
         # 但每帧 0.92 MB 在虚拟机 loopback 上是硬成本，只演示时开
         arg("annotate_topic", "/detections/image", "带框画面话题，置空则不发（省带宽）"),
+        # ---- 避让 ----
+        arg("obstacles", "", "障碍列表 \"n,e,r;n,e,r\"，空=无障碍"),
+        arg("avoid", True, "开避让（势场 + 切向绕行）；false 用于出对照轨迹"),
+        arg("rep_r", 3.0, "斥力影响半径 m（从障碍表面起算）"),
+        arg("k_rep", 1.4, "斥力强度（与引力同量级，超过 2 会只会倒退）"),
+        arg("tangential", 1.0, "切向权重（唯一能破掉正对僵局的分量）"),
+        # 验证避让时用它把检噪声排除：同一张图逐帧反算出的目标位置每轮能差 3–8 m
+        arg("fixed_target", "", "固定目标 \"n,e\"，空=用检测结果"),
     ]
 
     bridge = Node(
@@ -49,7 +63,8 @@ def generate_launch_description() -> LaunchDescription:
         package="uav_sim", executable="ground_camera", name="ground_camera", output="screen",
         parameters=[{"texture": LaunchConfiguration("texture"),
                      "fov": LaunchConfiguration("fov"),
-                     "size": LaunchConfiguration("size")}],
+                     "size": LaunchConfiguration("size"),
+                     "obstacles": LaunchConfiguration("obstacles")}],
     )
     detector = Node(
         package="uav_detector", executable="detector_node", name="detector_node", output="screen",
@@ -69,13 +84,19 @@ def generate_launch_description() -> LaunchDescription:
                      "smooth": LaunchConfiguration("smooth"),
                      "arrive_confirm": LaunchConfiguration("arrive_confirm"),
                      "max_range": LaunchConfiguration("max_range"),
-                     "min_alt": LaunchConfiguration("min_alt")}],
+                     "min_alt": LaunchConfiguration("min_alt"),
+                     "avoid": LaunchConfiguration("avoid"),
+                     "obstacles": LaunchConfiguration("obstacles"),
+                     "rep_r": LaunchConfiguration("rep_r"),
+                     "k_rep": LaunchConfiguration("k_rep"),
+                     "tangential": LaunchConfiguration("tangential"),
+                     "fixed_target": LaunchConfiguration("fixed_target")}],
     )
     recorder = Node(
         package="uav_sim", executable="patrol_logger", name="patrol_logger", output="screen",
         parameters=[{"out_dir": LaunchConfiguration("out_dir"),
-                     "texture": LaunchConfiguration("texture")}],
+                     "texture": LaunchConfiguration("texture"),
+                     "obstacles": LaunchConfiguration("obstacles")}],
     )
 
     return LaunchDescription(args + [bridge, camera, detector, servo, recorder])
-

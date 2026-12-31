@@ -1,0 +1,61 @@
+{
+  "target": [
+    0.9,
+    -4.24
+  ],
+  "obstacles": [
+    [
+      0.4,
+      -2.0,
+      1.2
+    ]
+  ],
+  "params": {
+    "rep_r": 3.0,
+    "k_rep": 1.4,
+    "tangential": 1.0,
+    "block_timeout": 12.0
+  },
+  "runs": [
+    {
+      "avoid": false,
+      "reached": true,
+      "stopped": "reached",
+      "end": [
+        0.734,
+        -3.459
+      ],
+      "min_clear_m": -1.166,
+      "min_clear_at": [
+        0.418,
+        -1.971
+      ],
+      "hit_obstacle": true,
+      "path_len_m": 3.536,
+      "straight_m": 4.334,
+      "extra_ratio": 0.816,
+      "steps": 27,
+      "sim_s": 2.7
+    },
+    {
+      "avoid": true,
+      "reached": true,
+      "stopped": "reached",
+      "end": [
+        0.341,
+        -4.794
+      ],
+      "min_clear_m": 0.853,
+      "min_clear_at": [
+        -0.209,
+        -0.039
+      ],
+      "hit_obstacle": false,
+      "path_len_m": 6.96,
+      "straight_m": 4.334,
+      "extra_ratio": 1.606,
+      "steps": 54,
+      "sim_s": 5.4
+    }
+  ]
+}

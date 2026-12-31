@@ -8,6 +8,10 @@
 几何关系：覆盖宽度 = 2·h·tan(FOV/2)，每像素米数 = 覆盖宽度 / 画面边长。
 纹理铺成 `ground_w` 米宽的地面，世界原点落在纹理中心，
 **画面第 0 行必须是最北**（写反会让目标南北颠倒，见 docs/sitl-setup.md 坑 3）。
+
+障碍（`obstacles="n,e,r;n,e,r"`）画成深灰圆盘 + 浅灰描边 + 中心十字。
+刻意不用红/黄这类饱和色：红色圆盘会被 YOLO 判成 stop_sign，
+那样障碍就混进目标列表，视觉伺服会去"巡访"障碍物本身。
 """
 from __future__ import annotations
 
@@ -27,7 +31,7 @@ class GroundCamera(Node):
         super().__init__("ground_camera")
         for name, default in (("texture", ""), ("ground_w", 24.0), ("fov", 60.0),
                               ("size", 640), ("rate_hz", 15.0), ("pose_topic", "/uav/pose"),
-                              ("image_topic", "/camera/image_raw")):
+                              ("image_topic", "/camera/image_raw"), ("obstacles", "")):
             self.declare_parameter(name, default)
         g = lambda n: self.get_parameter(n).value                     # noqa: E731
         path = str(g("texture"))
@@ -43,8 +47,11 @@ class GroundCamera(Node):
         self.res = self.ground_w / self.tex.shape[1]                  # 纹理每像素多少米
         self.n1 = self.tex.shape[0] * self.res / 2                    # 最北端世界 n
         self.e0 = -self.tex.shape[1] * self.res / 2                   # 最西端世界 e
+        self.obs = self._parse_obstacles(str(g("obstacles")))
 
-        self.pose = (0.0, 0.0, 20.0)
+        # 同 visual_servo：初始高度给 0，收到第一帧位姿之前不要假设已经飞到 20 m，
+        # 否则第一张图是按"20 m 覆盖 23 m 宽"裁的，实际航线才 1 m 高，下游反算全错。
+        self.pose = (0.0, 0.0, 0.0)
         self.create_subscription(PoseStamped, str(g("pose_topic")), self.on_pose, 10)
         self.img_pub = self.create_publisher(Image, str(g("image_topic")), qos_profile_sensor_data)
         self.info_pub = self.create_publisher(CameraInfo, "/camera/info", 10)
@@ -56,6 +63,24 @@ class GroundCamera(Node):
         self.get_logger().info(
             f"纹理 {path} {self.tex.shape[1]}×{self.tex.shape[0]} → {self.ground_w} m 宽（{self.res:.4f} m/px），"
             f"FOV {self.fov}°，出 {self.size}×{self.size}")
+        if self.obs:
+            ob = "  ".join(f"({n:+.1f},{e:+.1f}) r={r:.1f}" for n, e, r in self.obs)
+            self.get_logger().info(f"地面障碍 {len(self.obs)} 个：{ob}")
+
+    def _parse_obstacles(self, spec: str) -> list[tuple[float, float, float]]:
+        out: list[tuple[float, float, float]] = []
+        for piece in spec.split(";"):
+            piece = piece.strip()
+            if not piece:
+                continue
+            try:
+                parts = [float(x) for x in piece.split(",")]
+            except ValueError:
+                self.get_logger().warn(f"障碍参数读不懂，已跳过：{piece}")
+                continue
+            if len(parts) >= 3 and parts[2] > 0.0:
+                out.append((parts[0], parts[1], parts[2]))
+        return out
 
     def on_pose(self, msg: PoseStamped) -> None:
         self.pose = (msg.pose.position.x, msg.pose.position.y, msg.pose.position.z)
@@ -101,7 +126,29 @@ class GroundCamera(Node):
         if sx1 > sx0 and sy1 > sy0:
             out[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = self.tex[sy0:sy1, sx0:sx1]
         self.mpp = mpp
-        return cv2.resize(out, (self.size, self.size), interpolation=cv2.INTER_LINEAR)
+        img = cv2.resize(out, (self.size, self.size), interpolation=cv2.INTER_LINEAR)
+        self._draw_obstacles(img, n, e, mpp)
+        return img
+
+    def _draw_obstacles(self, img: np.ndarray, n: float, e: float, mpp: float) -> None:
+        """视线内画障碍：深灰圆盘 + 浅灰描边 + 中心十字（刻意用低饱和色，防 YOLO 误检）。"""
+        if not self.obs:
+            return
+        half = self.size / 2.0
+        for on, oe, o_r in self.obs:
+            cx = half + (oe - e) / mpp
+            cy = half - (on - n) / mpp          # 世界北 → 画面上，行号更小
+            pr = o_r / mpp
+            if cx < -pr or cx > self.size + pr or cy < -pr or cy > self.size + pr:
+                continue
+            overlay = img.copy()
+            cv2.circle(overlay, (int(round(cx)), int(round(cy))), int(round(pr)),
+                       (72, 72, 72), -1)
+            cv2.addWeighted(overlay, 0.85, img, 0.15, 0, img)
+            cv2.circle(img, (int(round(cx)), int(round(cy))), int(round(pr)),
+                       (215, 215, 215), 2)
+            cv2.drawMarker(img, (int(round(cx)), int(round(cy))), (215, 215, 215),
+                           cv2.MARKER_CROSS, max(8, int(pr * 0.6)), 1)
 
 
 def main() -> None:
