@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>RK3588 边缘目标检测链路 · 一页材料</title>
+<style>
+  @page { size: A4; margin: 11mm 12mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body {
+    margin: 0; color: #1a1c22;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    font-size: 9.2pt; line-height: 1.45;
+  }
+  h1 { font-size: 17pt; margin: 0 0 2mm; letter-spacing: .3px; }
+  .sub { color: #5b6472; font-size: 9pt; margin-bottom: 5mm; }
+  h2 {
+    font-size: 10.5pt; margin: 4.5mm 0 2mm; padding-left: 2.6mm;
+    border-left: 3px solid #2f6fed; line-height: 1.2;
+  }
+  .chain { display: flex; align-items: stretch; gap: 0; margin: 2mm 0 1mm; }
+  .node {
+    flex: 1; border: 1px solid #c9d2e0; border-radius: 2.5mm; background: #f4f7fc;
+    padding: 2mm 1.6mm; text-align: center;
+  }
+  .node b { display: block; font-size: 9pt; color: #16233a; }
+  .node span { display: block; font-size: 7.4pt; color: #66707f; margin-top: .6mm; }
+  .arrow { width: 6mm; display: flex; align-items: center; justify-content: center; color: #8a95a6; font-size: 11pt; }
+  .node.key { background: #e8f0ff; border-color: #2f6fed; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.6pt; }
+  th, td { border-bottom: 1px solid #dde3ec; padding: 1.5mm 1.6mm; text-align: left; }
+  th { background: #eef2f8; font-weight: 600; color: #24324a; border-bottom: 1px solid #c9d2e0; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .hl { color: #1c56c9; font-weight: 700; }
+  .warn { color: #b4451d; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6mm; }
+  .traps { margin: 0; padding-left: 4.5mm; }
+  .traps li { margin-bottom: 1.6mm; }
+  .traps b { color: #b4451d; }
+  .foot { margin-top: 5mm; border-top: 1px solid #c9d2e0; padding-top: 2mm; font-size: 8pt; color: #5b6472; }
+  .kpi { display: flex; gap: 3mm; margin: 2.5mm 0 0; }
+  .kpi div { flex: 1; border: 1px solid #c9d2e0; border-radius: 2mm; padding: 1.6mm 2mm; background: #fafbfd; }
+  .kpi b { display: block; font-size: 12pt; color: #1c56c9; line-height: 1.1; }
+  .kpi span { font-size: 7.4pt; color: #66707f; }
+</style>
+</head>
+<body>
+
+<h1>RK3588 边缘目标检测链路</h1>
+<div class="sub">从 YOLO11n 权重到板端 NPU 的完整落地：转换代价可量化、精度损失可定位、失败模式有记录（RK3588 / ROS2 Humble / 全部在无硬件的虚拟机上完成）</div>
+
+<h2>链路</h2>
+<div class="chain">
+  <div class="node"><b>YOLO11n</b><span>2.62 M 参数<br>6.5 GFLOPs</span></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>ONNX</b><span>opset 12 · 1×3×640×640<br>输出头拆成两路</span></div>
+  <div class="arrow">→</div>
+  <div class="node key"><b>RKNN INT8</b><span>asymmetric-8<br>40 张校准</span></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>ROS2 节点</b><span>letterbox + DFL + NMS<br>整图 / 2×2 切片可切</span></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>/detections</b><span>vision_msgs<br>+ 逐帧 jsonl 落盘</span></div>
+  <div class="arrow">→</div>
+  <div class="node"><b>视觉伺服</b><span>SITL 闭环<br>目标 3 / 航点 94</span></div>
+</div>
+
+<div class="kpi">
+  <div><b>−51%</b><span>体积：ONNX 10.2 MB → INT8 4.98 MB</span></div>
+  <div><b>−4.7 pt</b><span>召回代价：95.9% → 91.2%（40 张 / 170 框）</span></div>
+  <div><b>0 pt</b><span>转换本身零损失：浮点 RKNN 与 ONNX 同为 95.9%</span></div>
+  <div><b>93.0%</b><span>换 48 张没见过的图后仍达标（阈值没过拟合）</span></div>
+</div>
+
+<div class="grid">
+  <div>
+    <h2>① 三段转换，代价各是多少</h2>
+    <table>
+      <tr><th>形态</th><th class="num">召回</th><th class="num">体积</th><th class="num">单帧</th></tr>
+      <tr><td>FP32 ONNX</td><td class="num">95.9%</td><td class="num">10.2 MB</td><td class="num">28–43 ms</td></tr>
+      <tr><td>浮点 RKNN</td><td class="num">95.9%</td><td class="num">7.55 MB</td><td class="num">不引用</td></tr>
+      <tr><td>INT8 RKNN</td><td class="num hl">91.2%</td><td class="num hl">4.98 MB</td><td class="num">待上板</td></tr>
+    </table>
+    <div style="font-size:7.6pt;color:#66707f;margin-top:1mm">延迟一栏只在 CPU / 模拟器上测过，模拟器数字一律不对外引用。</div>
+  </div>
+  <div>
+    <h2>② 分辨率与切片，换的是什么</h2>
+    <table>
+      <tr><th>配置</th><th class="num">召回</th><th class="num">相对耗时</th></tr>
+      <tr><td>640 整图</td><td class="num">95.9%</td><td class="num">1.0×</td></tr>
+      <tr><td>512</td><td class="num">87.6%</td><td class="num">0.44×</td></tr>
+      <tr><td>416</td><td class="num">76.5%</td><td class="num">0.34×</td></tr>
+      <tr><td>320</td><td class="num warn">60.0%</td><td class="num">0.20×</td></tr>
+      <tr><td>640 + 2×2 切片</td><td class="num hl">90.6%</td><td class="num">3.6–4.2×</td></tr>
+    </table>
+    <div style="font-size:7.6pt;color:#66707f;margin-top:1mm">切片把拼图场景从 63.5% 拉到 90.6%（+27 pt）——小目标问题靠切片解决，不靠降分辨率。</div>
+  </div>
+</div>
+
+<h2>③ 三个必须写下来的坑</h2>
+<ol class="traps">
+  <li><b>不拆输出头，INT8 一个框都不出</b>——余弦相似度仍有 0.9992，看上去「转换成功」，实际后处理拿不到数据。拆成 (1,4,8400)+(1,80,8400) 两路才通。</li>
+  <li><b>倍速回放测出的端到端延迟是假的</b>——10× 回放测到 919–1269 ms，全是队列堆积；必须 1× 回放 + <code>use_sim_time</code>，才是 38–76 ms。</li>
+  <li><b>带框图走 DDS 会把显示端拖死</b>——一帧 640×480 标注图 0.92 MB，显示端从 3+ FPS 掉到 0.8。节点只发框（几 KB），显示端自己订阅原图画。</li>
+</ol>
+
+<h2>④ 闭环与可观测性：数字之外还留下了什么</h2>
+<div class="grid">
+  <div>
+    <table>
+      <tr><th>验证项</th><th class="num">结果</th></tr>
+      <tr><td>SITL 视觉伺服收敛</td><td class="num">58 步 / 6 s</td></tr>
+      <tr><td>末端偏差（北 / 东）</td><td class="num">−0.09 m / +0.31 m</td></tr>
+      <tr><td>多目标巡检</td><td class="num">3 目标 · 9.84 m · 94 航点</td></tr>
+      <tr><td>终点与目标距离</td><td class="num">≈ 2.0 m</td></tr>
+    </table>
+  </div>
+  <div>
+    <table>
+      <tr><th>可回溯能力</th><th>现状</th></tr>
+      <tr><td>逐帧 jsonl</td><td>时间戳 + 耗时 + 每个框的类名/分数/四角坐标</td></tr>
+      <tr><td>录包开关</td><td>节点内 <code>record_bag</code>，退出时自动收尾写 metadata</td></tr>
+      <tr><td>精度实验可复核</td><td>先落盘原始框再打表，参考框与检测框都入库</td></tr>
+      <tr><td>仿真可重放</td><td>bag 1× 回放 + <code>use_sim_time</code>，板端跑同一段</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="foot">
+  数据来源：<code>docs/results.md</code>（批次 B，40 张 / 170 框）、<code>docs/bench-table-640.md</code>（对外唯一耗时口径）、<code>docs/rk3588-deploy-traps.md</code>（坑的复现步骤）。
+  所有精度实验都先落盘原始框再打表，可复核；模拟器延迟单独标注，不与板端数字混排。
+</div>
+
+</body>
+</html>
