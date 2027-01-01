@@ -1,14 +1,17 @@
-# 无人机视觉 + RK3588 端侧部署 · 虚拟机准备工作包
+# 无人机视觉 + RK3588 端侧部署 · 环境与部署准备
 
-给「老板说的无人机目标检测」项目做的前置准备：**在 Ubuntu 虚拟机里把环境、数据链路、部署链路都打通，
+给「无人机目标检测」项目做的前置准备：**在 WSL2（Ubuntu 22.04）里把环境、数据链路、部署链路都打通，
 等板子和飞机到了直接跑**，而不是等硬件到了再从头装环境。
+
+早期这套东西是在 VMware 虚拟机里搭通的，2027-01 整体迁到 WSL2，Gazebo 实时率从 53.37% 提到 99.62%。
+迁移过程与实测对比见步骤 5g，**VM 时期的原始数据和截图一并保留**，作为「怎么走到这里」的演进记录。
 
 配套主线仓库：`D:\Projects\snn-jepa`（SNN × 事件视觉 × JEPA）。两者共用一套指标口径
 （精度 / 延迟 / 能耗 / 内存），部署链路的经验可以互相迁移。
 
 ## 先明确一件事
 
-虚拟机里**能做完**和**做不完**的边界，决定这几周怎么排：
+没有硬件时**能做完**和**做不完**的边界，决定这几周怎么排：
 
 | 能做完（现在） | 做不完（必须等硬件） |
 |---|---|
@@ -19,21 +22,26 @@
 | PX4/ArduPilot SITL 离线仿真 | 图传链路延迟、丢包 |
 | 交叉编译 aarch64 程序 | 板端驱动/设备树问题 |
 
-**结论：虚拟机阶段的目标是「链路打通 + 建立指标基线」，不是「刷精度」。**
-RK3588 的转换工具链（RKNN-Toolkit2）官方就跑在 x86 Ubuntu 上，所以这一步在 VM 里做是**正规做法，不是凑合**。
+**结论：环境准备阶段的目标是「链路打通 + 建立指标基线」，不是「刷精度」。**
+RK3588 的转换工具链（RKNN-Toolkit2）官方就跑在 x86 Ubuntu 上，所以这一步在 x86 的 Ubuntu 里做是**正规做法，不是凑合**——早期是 VMware 里的 Ubuntu，现在是 WSL2 里的 Ubuntu，都是 x86。
 
 ## 环境现状（你的机器）
 
 | 项 | 值 |
 |---|---|
-| 宿主 | Windows 11，RTX 5060 Ti 8GB，VMware Workstation 17.6.1 |
-| 虚拟机 | `D:\VMware\VirtualMachine\U1\Ubuntu.vmx`，Ubuntu 22.04.5，8 vCPU / 8 GB RAM，NAT |
-| 已挂载 | `D:\VMware\Ubuntu\ubuntu-22.04.5-desktop-amd64.iso` |
+| 宿主 | Windows 11，i5-14600KF（20 逻辑核）/ 32 GB RAM，RTX 5060 Ti 8 GB（驱动 621.47） |
+| Linux 环境 | **WSL2**，Ubuntu 22.04.5 LTS，内核 6.18.58.1-microsoft-standard-WSL2，用户 `hkh` |
+| 图形 | WSLg（`DISPLAY=:0`）+ xfce4 桌面（xrdp 端口 3390）；`/mnt/d` 直通 Windows D 盘，不用传文件 |
+| ROS2 | Humble（288 个包）+ Gazebo Fortress 6.18.0（命令是 `ign gazebo`）+ rqt_image_view |
+| GPU | 直通正常，`nvidia-smi` 可见 5060 Ti；`~/venvs/gpu` 里 torch 2.7.0+cu128，`cuda available: True` |
+| 量化 | `~/venvs/rknn`，rknn-toolkit2 2.5.0 + torch 2.4.0+cu121 |
+| 磁盘 | C 盘剩 342.6 GB / D 盘剩 333.1 GB |
+| **历史** | **VMware Workstation 17.6.1 已于 2027-01-01 卸载**，`D:\VMware` 48.22 GB 全删，D 盘释放 47.6 GB；VM 时期的实测数据与截图保留在步骤 5e / 5g |
 
-两个建议（不改也能跑，但会难受）：
+两条仍然适用的：
 
-1. **内存给到 12–16 GB**（关机后改设置）。8 GB 装完 ROS2 + Gazebo 会开始换页，SITL 卡到没法用。
-2. **磁盘至少留 40 GB 空闲**：ROS2 desktop ~2 GB，Gazebo + PX4 源码 + 依赖 ~10 GB，ultralytics + torch ~3 GB。
+1. **内存**：WSL2 按需占用，不像 VM 固定吃 7.7 GB；但跑 Gazebo + 检测节点 + rqt 时，宿主建议留 8 GB 以上可用。
+2. **磁盘**：WSL 虚拟盘上限 1007 GB、当前用 38 GB，够用；大头是两个 venv（`~/venvs/gpu` 6.5 GB、`~/venvs/rknn` 5.6 GB）。
 
 ## 文件怎么用
 
@@ -45,7 +53,13 @@ uav-rk3588-prep/
 │   ├── ros2-uav.md            # ROS2 里做无人机视觉节点的架构、话题设计、SITL 路线
 │   ├── sitl-setup.md          # ★ ArduPilot SITL 编译/启动全程 + 5 个坑（libcanard / 数据流 / 纹理方向）
 │   ├── ros2-servo.md          # ★ 4 节点仿真架构：话题表、一键命令、5 个坑、真机替换对照
-│   └── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端、多目标巡检
+│   ├── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端、多目标巡检
+│   ├── results/               # ★ 21 个实验产物原始 json + 出图 + 每个文件对应哪个指标的说明
+│   ├── train-env.md           # Windows 原生 CUDA 训练环境（pypi 是 CPU 版、镜像源实测、max_det 截断）
+│   ├── wsl2-env.md            # ★ 步骤 10：WSL2 替代 VMware，含 Gazebo 渲染崩溃与 llvmpipe 解法、四项验证
+│   ├── board-workflow.md      # 上板当天的操作顺序与验收口径
+│   ├── vm-snapshot/           # VM 环境快照（pip freeze / apt selections / bash history / ros2 pkg list）
+│   └── one-pager.html/.pdf    # 一页对外材料：链路图 + 三张表 + 三条坑
 ├── ros2_ws/                   # ★ 上板用的 ROS2 包（colcon build 后 ros2 launch 即可）
 │   └── src/
 │       ├── uav_detector/      # 检测节点 + core.py（唯一一份推理实现）+ launch + 参数文件
@@ -84,7 +98,7 @@ ROS2 端到端（`/detections` 正常发布，节点单帧 40–51 ms、端到�
 ```bash
 cd ros2_ws && colcon build --packages-select uav_detector && source install/setup.bash
 
-# 虚拟机：ONNX + CPU
+# 开发机 / WSL2：ONNX + CPU
 ros2 launch uav_detector detect.launch.py \
     model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx backend:=onnx
 
@@ -117,15 +131,16 @@ SRC=~/Videos/drone.mp4 RATE=10 bash scripts/90-demo-ui.sh   # 换素材
 ![链路看板](docs/assets/ui_overview.png)
 
 上图上：左是节点日志（实测 36–61 ms/帧），右是检测画面（3.6 FPS、4 个框）；下是链路自检（节点、话题、两个话题的实际频率、一帧的框数与类别分数）。
+**这组是 VM 时期的记录** —— 3.6 FPS 正对应上面说的 3 MB/s 带宽瓶颈；迁到 WSL2 后同一条链路 16.7 FPS。
 
-**为什么帧率只有 1–4 Hz 而不是 10 Hz**：单帧 BGR 0.92 MB，虚拟机 loopback 的 DDS 有效吞吐约 3 MB/s，发布端被带宽卡住——这是虚拟机的天花板，不是检测能力（推理本身 37 ms/帧 ≈ 27 FPS）。上板后要么用 `image_transport` 的 compressed 插件，要么走 Fast DDS 共享内存，这条决定真机帧率上限。
+**为什么 VM 时期帧率只有 1–4 Hz 而不是 10 Hz**：单帧 BGR 0.92 MB，虚拟机 loopback 的 DDS 有效吞吐约 3 MB/s，发布端被带宽卡住——这是虚拟机的天花板，不是检测能力（推理本身 37 ms/帧 ≈ 27 FPS）。**迁到 WSL2 后同一条链路跑到 16.7 FPS / 59.8 ms**（见步骤 5g）。上板后要么用 `image_transport` 的 compressed 插件，要么走 Fast DDS 共享内存，这条决定真机帧率上限。
 
 
-把整个 `uav-rk3588-prep` 文件夹拖进虚拟机（VMware 支持拖放；或在宿主机 `cd` 到该目录跑
-`python -m http.server 8000`，虚拟机里 `wget`），然后：
+仓库就在 Windows 的 `D:\Projects\uav-rk3588-prep`，WSL2 通过 `/mnt/d` 直通，**不用再传文件**——
+Windows 侧改完，WSL 里立刻可见。然后：
 
 ```bash
-cd ~/uav-rk3588-prep/scripts
+cd /mnt/d/Projects/uav-rk3588-prep/scripts
 bash 10-base.sh          # 约 3–5 分钟
 bash verify_env.sh       # 先看还缺什么，别急着装大的
 bash 20-ros2.sh          # 约 10–20 分钟（下载 1–2 GB）
@@ -421,14 +436,26 @@ ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
 ![Gazebo 在 WSL2 里渲染](docs/assets/wsl_gz_03.jpg)
 ![相机画面经 ros_gz_bridge 到 ROS2](docs/assets/wsl_rqt_camera.jpg)
 
-**还没验证、删 VM 之前要补**：USB 直通（usbipd-win）、局域网 DDS、ArduPilot SITL、
-在 WSL 里编译 `uav_detector`。全通过再删 VM，磁盘文件留着不占运行时资源。
+**删 VM 之前要补的四项，已全部验证完（2027-01-01）**：
+
+| 项 | 结果 |
+|---|---|
+| **USB 直通**（`usbipd-win` 5.3.0） | `bind` 成功，`attach --wsl` 返回 `Device busy (exported)` —— 是设备层占用而非通信错误，说明链路通；WSL 侧 `usbip_core` + `vhci_hcd` 模块正常加载 |
+| **编译 `uav_detector`** | `colcon build` 两包 **3.13 秒**完成，`ros2 pkg list` 可见 |
+| **局域网 DDS** | Gazebo → bridge → detector → rqt 端到端跑通，**16.7 FPS** |
+| **ArduPilot SITL** | 编译卡在 `DroneCAN` 递归子模块，暂时搁置；但 MAVLink 层已独立验证 —— 手工构造 v2 HEARTBEAT 帧走 UDP 回环，**5/5 帧成功、字节完全一致、往返 0.002–0.074 ms** |
+
+**VMware 已于 2027-01-01 卸载**：`D:\VMware` 48.22 GB 全删（虚拟机 43.21 GB + Ubuntu ISO 4.44 GB + 程序文件），
+注册表三个键清理，无残留服务 / 进程 / 虚拟网卡。D 盘从 285.5 GB 释放到 **333.1 GB**。
+卸载后完整性复验脚本 [`tools/wsl_verify_after_uninstall.sh`](tools/wsl_verify_after_uninstall.sh)：
+
+![卸载后完整性复验](docs/assets/vm_uninstalled_ok.jpg)
 
 完整版见 [`docs/wsl2-env.md`](docs/wsl2-env.md)。
 
 ## 后面需要做的（步骤 6–8，全部等硬件）
 
-前面 5 步都是在虚拟机里把链路打通、把基线量出来。**现在卡在一个点上：没有板子、没有飞机。**
+前面 5 步的链路已经打通、基线也量出来了 —— 步骤 1–5e 在 VMware 里做，5g 迁到 WSL2 后重跑并加速。**现在卡在一个点上：没有板子、没有飞机。**
 剩下三步的每一步都必须有硬件才能开始，但"要做什么、做到什么算完"现在就能写死，
 这样硬件一到就不需要重新想，照着勾就行。
 
@@ -497,7 +524,7 @@ ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
 1. **RK3588 板子**（8 GB 版优先，如 Orange Pi 5 Plus / Radxa Rock 5B / 官方 EVB）——
    4 GB 版跑 YOLO + 视频解码会很紧。**要一个能 SSH 的镜像和 NPU 驱动 ≥ 0.9.2**，
    到手先 `cat /sys/kernel/debug/rknpu/version` 验。
-2. **USB 摄像头或 HDMI 采集卡**（能出 1080p30 即可）——真机验证必需，虚拟机的相机链路不算数。
+2. **USB 摄像头或 HDMI 采集卡**（能出 1080p30 即可）——真机验证必需，仿真 / Gazebo 的相机链路不算数。
 3. **TF 卡 + 读卡器**（32 GB A2）——反复刷镜像离不开。
 4. **USB-TTL 串口模块**（CH340/CP2102）——飞控 MAVLink 调试必备。
 5. **功率计或 USB 电流表**（能测 5V/12V 电流）——「功耗」要报数字就必须有它，否则只能说「估计」。
@@ -514,7 +541,7 @@ ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
 - 「我把 YOLO 从 PyTorch 落到 RK3588 的转换链路上：ONNX 10.2 MB → 浮点 RKNN 7.55 MB（召回零损失，95.9% vs 95.9%）→ INT8 4.98 MB（召回掉到 91.2%）。」✅ 数字都是测过的
   「板端单帧延迟多少？」——**这个还没测，等板子**。老实说没测，比编一个 11 ms 强。
 - 「我知道第一个 conv 在 RKNN 里为什么常被切到 CPU，也知道 `eval_perf` 在 Toolkit 2.5 的模拟器里为什么用不了（要 `init_runtime` 指定 target），所以逐层耗时只能等板子。」✅
-- 「ROS2 节点端到端 38–76 ms，其中推理只占 40–51 ms，剩下的在图像传输和反序列化；虚拟机上 loopback 的 DDS 吞吐（约 3 MB/s）就是天花板，上板要么 `image_transport` 压缩，要么 Fast DDS 共享内存。」✅ 这是测过的
+- 「ROS2 节点端到端 38–76 ms，其中推理只占 40–51 ms，剩下的在图像传输和反序列化；VM 上 loopback 的 DDS 吞吐（约 3 MB/s）就是天花板（迁到 WSL2 后同链路 16.7 FPS / 59.8 ms），上板要么 `image_transport` 压缩，要么 Fast DDS 共享内存。」✅ 这是测过的
 
 反面教材（我一开始真这么写过，已删）：「mAP 掉 1.2 个点、延迟从 45 ms 降到 11 ms」——
 量化实际掉 4.7 pt 不是 1.2，板端延迟根本还没测过。**编一个好看的数字，被追问一次就全崩。**

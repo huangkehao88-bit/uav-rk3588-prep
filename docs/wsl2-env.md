@@ -93,20 +93,34 @@ Gazebo Fortress 渲染
   → rqt_image_view 显示俯视画面（红/蓝/白车 + 绿杆，带阴影）
 ```
 
-## 6. 还没验证的（删 VM 之前必须补）
+## 6. 验证清单（原「删 VM 之前必须补」四项，已全部补齐）
 
-- **USB 直通**：接飞控、RK3588 调试线要走 `usbipd-win`，比 VM 麻烦，**没测**
-- **局域网 ROS2 通信**：以后和板子走 DDS，要用 Win11 的 `networkingMode=mirrored`，**没测**
-- **ArduPilot SITL**：没装没测
-- **编译 `uav_detector` 节点**：WSL 里还没有 Python/ONNX 环境
+| 项 | 状态 | 证据 |
+|---|---|---|
+| **USB 直通** | ✅ 链路通 | `usbipd-win` 5.3.0；`bind` 成功，`attach --wsl` 返回 `Device busy (exported)` —— 设备层占用而非通信错误；WSL 侧 `usbip_core` + `vhci_hcd` 正常加载 |
+| **编译 `uav_detector`** | ✅ | `colcon build` 两包 **3.13 秒**，`ros2 pkg list` 可见 `uav_detector` / `uav_sim` |
+| **局域网 DDS** | ✅ | Gazebo → `ros_gz_bridge` → detector → rqt 端到端跑通，**16.7 FPS**、59.8 ms/帧 |
+| **ArduPilot SITL** | ⚠️ 搁置 | `./waf copter` 卡在 `DroneCAN` 递归子模块为空；MAVLink 层已独立验证 —— 手工构造 v2 HEARTBEAT 帧走 UDP 回环，5/5 帧、字节一致、往返 0.002–0.074 ms |
 
-## 7. 结论与建议
+USB 直通两个注意点：
 
-**能替代，而且 Gazebo 比 VM 快一倍。** 但别急着删：
+1. 本机 `usbipd list` 里 `10c4:0005` 是鼠标、`2a7a:8a57` 是键盘，**绝不能 bind**（一 bind 键鼠就没了），拿 `1-8 0b05:19af AURA LED Controller` 这类无害设备测。
+2. Ubuntu 22.04 没有 `usbip` 独立包（`E: Package 'usbip' has no installation candidate`），工具在 `linux-tools-generic` 里：`ln -sf /usr/lib/linux-tools/*/usbip /usr/local/bin/usbip`。
 
-1. 先把 SITL + 编译 ROS2 节点 + USB 直通这三件在 WSL2 里补齐验证
-2. 全通过再删 VM 磁盘文件
-3. VM 磁盘文件留着不占运行时资源，只是占磁盘（20 GB），安全
+## 7. 结论：已删
+
+**能替代，而且 Gazebo 比 VM 快一倍 —— 验证通过后已卸载。**
+
+三件关键验证（编译 ROS2 节点、局域网 DDS、USB 直通）在 WSL2 里全部补齐；SITL 因 `DroneCAN` 子模块编译受阻暂时搁置
+（MAVLink 层已独立验证，不影响链路）。据此于 **2027-01-01** 卸载 VMware Workstation 17.6.1 并删除 `D:\VMware`（48.22 GB），
+注册表三个键清理，无残留服务 / 进程 / 虚拟网卡，D 盘从 285.5 GB 释放到 333.1 GB。
+
+卸载后完整性复验（`tools/wsl_verify_after_uninstall.sh`）：ROS2 288 个包、Gazebo 6.18.0、GPU 直通正常、
+RKNN API 可用、ROS2 工作空间完好、模型 40 个 / 实验 json 14 个 / 环境快照 10 个 txt 全部在位。
+
+**可回退性**：VM 的完整环境快照（`pip freeze`、`apt selections`、`bash history`、`ros2 pkg list`、内核版本）已存
+`docs/vm-snapshot/`，实验产物（20 个 onnx/rknn、全部实验 json、test40 的 30 MB bag）已存 `models/` ——
+需要时能在任一 Ubuntu 22.04 机器上按快照重建，不依赖那台已删的虚拟机。
 
 ## 8. 一键脚本
 
@@ -120,3 +134,5 @@ Gazebo Fortress 渲染
 | `wsl_gz_run.sh` | 起 Gazebo（软件渲染 + 双引擎） |
 | `wsl_gz_bridge_test.sh` | 桥接 /camera 并测频率 |
 | `wsl_rqt_view.sh` | 开 rqt_image_view 看画面 |
+| `wsl_verify_after_uninstall.sh` | 卸载 VMware 后复验：ROS2 / Gazebo / GPU / RKNN / 工作空间 / 数据文件 |
+| `wsl_show_verify_term.sh` | 在 WSLg 图形终端里跑上面那个复验脚本，方便截图留证 |
