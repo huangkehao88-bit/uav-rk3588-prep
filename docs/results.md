@@ -652,6 +652,71 @@ INT8 在 VisDrone 上的召回想先在 PC 上测：`rknnlite` 是板端 C 运�
   `step7_visdrone_bench.png`、`visdrone_val_stats.json`
 - 数据（VM `~/Projects/smoke_rknn/`）：`visdrone_val_onnx.json`、`_tile2.json`、`_tile3.json`、`bench_tile.json`
 
+## 步骤 8：Gazebo 进链路（无 GPU 的虚拟机也能跑，2026-12-31）★★★★★
+
+> README 里编号 5e。
+
+之前两条图像源都是"假"的：`ground_camera.py` 用 OpenCV 画一张俯视图，SITL 只提供位姿。
+Gazebo 能提供真正 3D 渲染的相机图像 —— 但它要 OpenGL，而这台 VM 是 `Accelerated: no`
+的 SVGA3D 软渲染。这一步先回答"到底能不能跑"，再把图像接进 ROS2。
+
+### 环境
+
+| 项 | 值 |
+|---|---|
+| 渲染后端 | `SVGA3D; build: RELEASE; LLVM;`（Mesa 23.2.1，OpenGL 4.3 Compatibility） |
+| 硬件加速 | **no**（纯软件渲染） |
+| Gazebo | Fortress **6.18.0**（`ros-humble-ros-gz-sim` 0.244.27 + `ros-humble-ros-gz-bridge`） |
+| 磁盘 | 装完 21 G / 59 G |
+
+### 三个必须同时满足的条件，缺一个就看不到画面
+
+1. **server 和 gui 的渲染引擎都要显式指定**：`--render-engine ogre2 --render-engine-gui ogre2`。
+   只给 server 指定时，GUI 侧仍拿不到图像，3D 视图一片空白，但 Entity Tree 正常、实时率正常 ——
+   看起来"仿真在跑"，实际什么都没渲染。完全不指定会退化成 `Render Engine Server Headless`，
+   症状一模一样。
+2. **world 里必须有 `Sensors` 系统插件**，且 `<render_engine>ogre2</render_engine>` 要写出来；
+   没有就完全不出图像话题。
+3. `ros_gz_bridge` 是**独立包**（`ros-humble-ros-gz-bridge`），`ros-gz-sim` 不带它。
+
+### 实测
+
+自写世界 `ros2_ws/src/uav_sim/worlds/gz_uav_demo.sdf`：10 m 悬停的无人机、机腹相机
+（`<pose>0 0 -0.1 0 1.5708 0</pose>` 绕 y 转 90° 朝正下方）、地面 + 三台"车" + 一根杆。
+全部自写，不拉 Fuel 在线模型（这台 VM 访问 Fuel 不稳）。
+
+| 环节 | 实测 |
+|---|---|
+| 实时率（只有 GUI） | **53.4%** |
+| 相机桥到 ROS2 后 | `/camera` **10–12 Hz**、**640×480**（配置 15 Hz，掉帧来自软渲染） |
+| 接上 detector 后 | 78–127 ms/帧（GUI 抢 CPU，越跑越慢） |
+| `/detections/image` | **2.0 Hz**（瓶颈是把框画进图再编码，不是推理） |
+
+![Gazebo 自写世界的相机画面](assets/step8_gz_camera.png)
+
+![检测节点输出](assets/step8_gz_detections.png)
+
+### 这条链路证明了什么、没证明什么
+
+**证明了**：3D 渲染的图像能进 ROS2，能被现有 `uav_detector` 正常处理（R8G8B8 编码、
+`frame_id=uav/base_link/camera`、QoS 都对），`/detections/image` 能出带框的图。
+实测那帧把白色盒子认成 `airplane 0.47` —— 纯色几何体本来就该被误检，
+所以这是链路 smoke test，不是精度验证。
+
+**没证明**：Gazebo 不能替代 SITL。Gazebo 给的是"真 3D 场景 + 图像"，SITL 给的是
+"真实飞控动力学 + MAVLink"。要做视觉伺服闭环只有两条路：
+- 继续用现在的 SITL + `ground_camera`（已验证，见步骤 4 / 6）
+- 用 Gazebo 起 `x500` + ArduPilot，靠 `ardupilot_gazebo` 插件接起来（工作量大，等真机不划算）
+
+**结论**：Gazebo 现在的最佳用途是"造一个能出图的 3D 场景 / 学 SDF 与传感器仿真"，
+不是替代飞控仿真。
+
+### 交付物
+
+- `ros2_ws/src/uav_sim/worlds/gz_uav_demo.sdf` — 自写世界
+- `scripts/t8-gz-world.sh` / `t8-gz-bridge.sh` / `t8-gz-det.sh` — 起世界 / 桥接 / 接检测，三段可单独跑
+- `docs/assets/step8_gazebo_render.png`、`step8_gz_camera.png`、`step8_gz_detections.png`
+
 ## 模型与转换
 
 | 项 | 值 |

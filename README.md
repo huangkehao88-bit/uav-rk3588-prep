@@ -136,7 +136,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 每个脚本都可重复执行（先检查后安装，已装就跳过）。
 
-## 进度表：按步骤排（已完成 5 步 + 2 项补强，后 3 步等硬件）
+## 进度表：按步骤排（已完成 5 步 + 3 项补强，后 3 步等硬件）
 
 一张表看走到哪：
 
@@ -150,6 +150,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 5b | 逐帧 jsonl + 节点录包 + 一页材料 | ✅ | 20 帧 jsonl / bag 9.4 MB；A4 单页 PDF |
 | 5c | 圆柱障碍避让（SITL 可验） | ✅ | 贴障余量 −1.44 m → **+1.11 m**，路径 1.79× |
 | 5d | 真实无人机视角下限（VisDrone 548 张） | ✅ | 整图召回 **16.7%** → 2×2 30.0% → 3×3 37.2%；2×2 贵 3.96× |
+| 5e | Gazebo 图像源（无 GPU 虚拟机） | ✅ | 软渲染 53.4% 实时率，`/camera` 10–12 Hz / 640×480，检测节点直连 |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -324,6 +325,33 @@ python3 examples/visdrone_to_refs.py                     # 标注 → refs.json 
 python3 examples/eval_recall.py --model ... --tile 2x2   # 整图 / 2x2 / 3x3 走同一个脚本
 python3 examples/bench_tile.py --model ... --n 20        # 三档切片的真实耗时
 ```
+
+### 5e. Gazebo：没有 GPU 也能出真 3D 图像 ✅
+
+前面两条图像源都是"假"的（`ground_camera.py` 用 OpenCV 画俯视图、SITL 只给位姿）。
+这一步装 Gazebo Fortress 并把真 3D 渲染的图像接进 ROS2 —— 在这台纯软件渲染
+（`Accelerated: no`、OpenGL 4.3）的虚拟机上跑通了。
+
+```bash
+# server 和 gui 的渲染引擎都要指定，只给一边 = 3D 视图空白但实时率正常，最难查
+ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
+  ros2_ws/src/uav_sim/worlds/gz_uav_demo.sdf
+
+# 另一终端：gz 的 /camera 桥进 ROS2（bridge 是独立包 ros-humble-ros-gz-bridge）
+ros2 run ros_gz_bridge parameter_bridge /camera@sensor_msgs/msg/Image@ignition.msgs.Image
+
+# 再接检测节点，喂 Gazebo 的相机而不是假图
+ros2 run uav_detector detector_node --ros-args \
+  -p model_path:=~/Projects/smoke_rknn/yolo11n_640_split.onnx -p image_topic:=/camera
+```
+
+实测：实时率 53.4%（仅 GUI）、`/camera` **10–12 Hz / 640×480**、接上 detector 后
+78–127 ms 每帧、`/detections/image` 2.0 Hz。
+
+![Gazebo 相机画面](docs/assets/step8_gz_camera.png)
+
+**Gazebo 不能替代 SITL**：它给"真 3D 场景 + 图像"，SITL 给"真实飞控动力学 + MAVLink"。
+现在的最佳用途是造一个能出图的世界、学 SDF 与传感器仿真，视觉伺服闭环继续走 SITL。
 
 ## 后面需要做的（步骤 6–8，全部等硬件）
 

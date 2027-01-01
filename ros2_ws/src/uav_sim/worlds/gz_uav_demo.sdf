@@ -1,0 +1,112 @@
+<?xml version="1.0" ?>
+<!--
+  Gazebo Fortress (Ignition Gazebo 6) 世界：一台悬停 10 m 的无人机，机腹相机朝正下方。
+  用途：在没有真机、也不想依赖 SITL 的时候，给 uav_detector 一个"真 3D 渲染"的图像源，
+  和 ground_camera.py（用 OpenCV 画一张假的俯视图）形成两条互补的源。
+
+  为什么全部自写、不用 Fuel 在线模型：这台 VM 拉 fuel.ignitionrobotics.org 不稳定，
+  而且拉下来的模型带一堆依赖；自写 40 行 SDF 就够验证链路，也便于以后按需加东西。
+
+  相机位姿 <pose>0 0 -0.1 0 1.5708 0</pose>：绕 y 轴转 90°，相机默认朝 +x，
+  转完就朝 -z（正下方）。这里 1.5708 是必须的，写 0 会看到地平线。
+-->
+<sdf version="1.6">
+  <world name="uav_gz">
+
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics"/>
+    <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
+    <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
+    <!-- Sensors 系统必须有，否则相机不出图；render_engine 不写会退化成 headless -->
+    <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <light type="directional" name="sun">
+      <pose>0 0 50 0 0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <diffuse>0.95 0.95 0.95 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.3 0.2 -0.9</direction>
+    </light>
+
+    <model name="ground">
+      <static>true</static>
+      <link name="link">
+        <collision name="c">
+          <geometry><plane><normal>0 0 1</normal><size>400 400</size></plane></geometry>
+        </collision>
+        <visual name="v">
+          <geometry><plane><normal>0 0 1</normal><size>400 400</size></plane></geometry>
+          <material>
+            <ambient>0.5 0.5 0.5 1</ambient>
+            <diffuse>0.72 0.72 0.72 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 场景内容：几个盒子当"车"，一个圆柱当"树/杆"，给画面制造层次 -->
+    <model name="car_red">
+      <static>true</static><pose>3 -1 0.4 0 0 0</pose>
+      <link name="l"><visual name="v">
+        <geometry><box><size>2.2 0.9 0.8</size></box></geometry>
+        <material><ambient>0.55 0.05 0.05 1</ambient><diffuse>0.85 0.1 0.1 1</diffuse></material>
+      </visual></link>
+    </model>
+
+    <model name="car_blue">
+      <static>true</static><pose>-2 3 0.4 0 0 1.2</pose>
+      <link name="l"><visual name="v">
+        <geometry><box><size>2.4 1 0.8</size></box></geometry>
+        <material><ambient>0.05 0.1 0.5 1</ambient><diffuse>0.1 0.25 0.9 1</diffuse></material>
+      </visual></link>
+    </model>
+
+    <model name="car_white">
+      <static>true</static><pose>1 5 0.4 0 0 0.4</pose>
+      <link name="l"><visual name="v">
+        <geometry><box><size>2 0.9 0.8</size></box></geometry>
+        <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material>
+      </visual></link>
+    </model>
+
+    <model name="pole">
+      <static>true</static><pose>5 2 1.5 0 0 0</pose>
+      <link name="l"><visual name="v">
+        <geometry><cylinder><radius>0.35</radius><length>3</length></cylinder></geometry>
+        <material><ambient>0.1 0.3 0.1 1</ambient><diffuse>0.15 0.55 0.2 1</diffuse></material>
+      </visual></link>
+    </model>
+
+    <!-- 无人机：先做成 static，只验证"相机能不能出图"，不引入飞行动力学 -->
+    <model name="uav">
+      <static>true</static>
+      <pose>0 0 10 0 0 0</pose>
+      <link name="base_link">
+        <visual name="body">
+          <geometry><box><size>0.45 0.45 0.15</size></box></geometry>
+          <material><ambient>0.08 0.08 0.08 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material>
+        </visual>
+        <sensor name="camera" type="camera">
+          <pose>0 0 -0.1 0 1.5708 0</pose>
+          <always_on>1</always_on>
+          <update_rate>15</update_rate>
+          <visualize>true</visualize>
+          <topic>camera</topic>
+          <camera>
+            <horizontal_fov>1.3962634</horizontal_fov>
+            <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+            <clip><near>0.1</near><far>200</far></clip>
+            <noise><type>gaussian</type><mean>0</mean><stddev>0.004</stddev></noise>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+
+  </world>
+</sdf>
