@@ -117,13 +117,21 @@ D:\Projects\.venvs\uav-train\Scripts\python examples\train_visdrone.py --epochs 
 
 **参数怎么定的**：batch 12 实测占 2.28 GB 显存，留 5.9 GB 给系统正常使用；100 代不早停（`patience=100`），保证结果可复现。
 
-**想看实时进度**（另开一个终端）：
+**看实时进度**（另开一个终端 tail，或者用自带的小窗）：
 
 ```powershell
 Get-Content D:\Projects\uav-rk3588-prep\runs\train_full_b12.log -Wait -Tail 20
 ```
 
-或者在 VS Code 里一屏看全 —— 左边脚本树、中间日志、底部终端：
+```powershell
+D:\Projects\.venvs\uav-train\Scripts\python D:\Projects\uav-rk3588-prep\tools\watch_train.py
+```
+
+第二种是 tkinter 自绘窗口，进度条不会像 PowerShell 控制台那样因代码页变成乱码：
+
+![训练实时进度](assets/train_progress.jpg)
+
+也可以在 VS Code 里一屏看全 —— 左边脚本树、中间日志、底部终端：
 
 ![VS Code 里看训练](assets/vscode_train.jpg)
 

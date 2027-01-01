@@ -575,7 +575,13 @@ python examples/train_visdrone.py --epochs 100 --batch 12 --workers 2 --name ful
 
 batch 12 实测占 **2.28 GB** 显存（留 5.9 GB 给系统正常用），**10–11 it/s**，每代约 50 秒，100 代约 1.5–2 小时。
 
-![VS Code 里看训练进度](docs/assets/vscode_train.jpg)
+训练中的实时进度用 `python tools/watch_train.py` 看（tkinter 小窗，避免 PowerShell 的代码页把进度条打成乱码）：
+
+![训练实时进度](docs/assets/train_progress.jpg)
+
+或者直接在 VS Code 里打开日志文件 + 底部终端，一屏看到环境信息和脚本树：
+
+![VS Code 里看训练](docs/assets/vscode_train.jpg)
 
 **训完必须重测**，旧数字全部作废：
 
