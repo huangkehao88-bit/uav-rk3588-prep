@@ -355,7 +355,7 @@ ros2 run uav_detector detector_node --ros-args \
 **Gazebo 不能替代 SITL**：它给"真 3D 场景 + 图像"，SITL 给"真实飞控动力学 + MAVLink"。
 现在的最佳用途是造一个能出图的世界、学 SDF 与传感器仿真，视觉伺服闭环继续走 SITL。
 
-### 5f. Windows 原生 CUDA：训练时还能打游戏 ✅
+### 5f. Windows 原生 CUDA✅
 
 虚拟机把链路跑通了，但**VMware 不把 CUDA 直通给 guest**，所以 VM 里永远训不了。
 双系统会让人训练时进不了 Windows，WSL2 要开 Hyper-V 拖慢现有 VM —— 三条路都不通，
@@ -490,7 +490,7 @@ ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
 - [ ] 把 `visual_servo` 的「追最近目标」换成**带避让的路径规划**（现在是直线冲过去，真机会撞）
 - [ ] 加一个 `ros2 bag` 录制开关，把每次仿真的 `/detections` + `/uav/pose` 存下来，方便事后复盘
 
-## 提需求清单（老板说有什么需求就提，这些值得提）
+## 提需求清单
 
 按「必需 → 加分」排：
 
