@@ -57,6 +57,14 @@ RK3588 的转换工具链（RKNN-Toolkit2）官方就跑在 x86 Ubuntu 上，所
 1. **内存**：WSL2 按需占用，不像 VM 固定吃 7.7 GB；但跑 Gazebo + 检测节点 + rqt 时，宿主建议留 8 GB 以上可用。
 2. **磁盘**：WSL 虚拟盘上限 1007 GB、当前用 38 GB，够用；大头是两个 venv（`~/venvs/gpu` 6.5 GB、`~/venvs/rknn` 5.6 GB）。
 
+## 做到哪了
+
+[`ROADMAP.md`](ROADMAP.md) 是唯一的状态来源：按阶段列出每一条做没做、卡在什么前提上。
+
+现在的位置：训练跑到 44/100，硬件没到，检测链路和仿真环境已通，端侧部署的所有精度数字都还是 COCO 权重口径、等新权重训完要重测。
+
+所有实测数字集中在 [`docs/benchmarks.md`](docs/benchmarks.md)，末尾单列了「没测过的」，别把没测的当测过的报。
+
 ## 全流程速查
 
 从一台干净的 Windows 机器到板端能跑，共 10 步。每一步的完整命令、产出、验收标准见
@@ -90,6 +98,7 @@ uav-rk3588-prep/
 │   ├── sitl-setup.md          # ★ ArduPilot SITL 编译/启动全程 + 5 个坑（libcanard / 数据流 / 纹理方向）
 │   ├── ros2-servo.md          # ★ 4 节点仿真架构：话题表、一键命令、5 个坑、真机替换对照
 │   ├── results.md             # ★ 实测数据表：分辨率消融、小目标切片、ROS2 端到端、多目标巡检
+│   ├── benchmarks.md          # ★ 所有实测数字集中在这里，标了权重版本与测量条件，末尾单列「没测过的」
 │   ├── results/               # ★ 21 个实验产物原始 json + 出图 + 每个文件对应哪个指标的说明
 │   ├── train-env.md           # Windows 原生 CUDA 训练环境（pypi 是 CPU 版、镜像源实测、max_det 截断）
 │   ├── wsl2-env.md            # ★ 步骤 10：WSL2 替代 VMware，含 Gazebo 渲染崩溃与 llvmpipe 解法、四项验证
@@ -131,13 +140,14 @@ uav-rk3588-prep/
     ├── show_train_samples.py  # 抽训练图 + 画标注框，2 列拼图（看清目标到底多大）
     └── ros2_detector_node.py  # 调试入口（不 build 也能跑；实现来自 ros2_ws 的包）
 └── tools/
+    ├── README.md              # 这一层每个脚本干什么，archive 里是什么
     ├── dl_visdrone_train.py   # ★ 8 线程分段下载（断点续传 + 合并校验），绕开 GitHub 12 KB/s
     ├── bench_infer.py         # 三后端单帧耗时对比，拆出前向与后处理各占多少
     ├── probe_onnx.py          # 扫 onnxruntime 线程数与图优化档位，找最快配置
     ├── verify_onnx_equiv.py   # 验证换执行配置前后输出完全一致
     ├── watch_train.py         # tkinter 训练进度窗口（PowerShell 显示 tqdm 必乱码）
-    ├── wsl_verify_after_uninstall.sh  # 复验 WSL2 七项（发行版/ROS2/Gazebo/GPU/RKNN/工作空间/文件）
-    └── shot_window.py         # 只截目标窗口（按标题匹配 + 裁剪），不截整个桌面
+    ├── shot_window.py         # 只截目标窗口（按标题匹配 + 裁剪），不截整个桌面
+    └── archive/               # 138 个环境搭建期的一次性脚本，只留作历史记录，不用读
 ```
 
 **已经验证跑通的（截至 2027-01-01，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（完整测试集那次 4.98 MB；更早 18 张图的小样本是 4.69 MB，别混用）+ 三路精度比对 +
@@ -563,7 +573,7 @@ ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
 
 **VMware 已于 2027-01-01 卸载**：`D:\VMware` 48.22 GB 全删（虚拟机 43.21 GB + Ubuntu ISO 4.44 GB + 程序文件），
 注册表三个键清理，无残留服务 / 进程 / 虚拟网卡。D 盘从 285.5 GB 释放到 **333.1 GB**。
-卸载后完整性复验脚本 [`tools/wsl_verify_after_uninstall.sh`](tools/wsl_verify_after_uninstall.sh)：
+卸载后完整性复验脚本 [`tools/archive/wsl_verify_after_uninstall.sh`](tools/archive/wsl_verify_after_uninstall.sh)：
 
 ![卸载后完整性复验](docs/assets/vm_uninstalled_ok.jpg)
 

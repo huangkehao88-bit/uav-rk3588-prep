@@ -148,25 +148,73 @@ D:\Projects\.venvs\uav-train\Scripts\python D:\Projects\uav-rk3588-prep\tools\wa
 
 ---
 
-## 阶段 D：用新权重重测精度（约 1 小时）
+## 阶段 D：用新权重重测精度（约 1.5 小时）
 
 训练完**必须重测**——之前所有数字（16.7% / 30.0% / 37.2%）都是在没训过的 COCO 权重上测的，换了权重要重做。
 
-### D1. 分辨率消融 + 整图/切片对比
+这一步**跨两个环境，顺序不能反**：导出 ONNX 要在 Windows（那边才有 torch），
+量化对比要在 WSL2（rknn-toolkit2 只装在 `~/venvs/rknn`）。
+Windows 的 venv 里没有 rknn，`bench_matrix.py` 直接跑会 `ModuleNotFoundError: No module named 'rknn'`。
+
+四小步，前两步在 Windows，后两步在 WSL2。
+
+### D1. 导出多分辨率 ONNX + 基准 + 拼图（Windows，约 10 分钟）
 
 ```powershell
-D:\Projects\.venvs\uav-train\Scripts\python examples\bench_matrix.py --weights runs/full_b12_100e/weights/best.pt
+cd D:\Projects\uav-rk3588-prep
+$PY = "D:\Projects\.venvs\uav-train\Scripts\python.exe"
+& $PY examples\make_ref.py --weights runs\full_b12_100e\weights\best.pt --test D:\datasets\visdrone_yolo\images\val --out-dir runs\full_b12_100e\onnx --ref runs\full_b12_100e\refs.json --mosaic-dir D:\datasets\mosaic_eval --mosaic-groups 10
 ```
+
+**产出**：`best_640.onnx` / `best_512.onnx` / `best_416.onnx` / `best_320.onnx`，
+基准 `refs.json`（官方 predict 在 val 548 张上的框），拼图 `D:\datasets\mosaic_eval\`。
+
+### D2. 每个分辨率拆输出头（Windows，约 1 分钟）
+
+**`--nc 6` 必须传**——VisDrone 是 6 类不是 COCO 80 类，不传会因形状对不上直接退出。
+
+```powershell
+foreach ($s in 640,512,416,320) {
+    & $PY examples\split_yolo_head.py --src "runs\full_b12_100e\onnx\best_$s.onnx" --nc 6
+}
+```
+
+**产出**：`best_640_split.onnx` 等四个。这正是 `bench_matrix.py` 按名字去找的文件，
+命名规则是 `{src.stem}_split.onnx`，不用手动改名。
+
+### D3. 分辨率消融 + 整图/切片对比（WSL2，约 1 小时）
+
+```bash
+cd /mnt/d/Projects/uav-rk3588-prep
+~/venvs/rknn/bin/python examples/bench_matrix.py \
+    --onnx-dir /mnt/d/Projects/uav-rk3588-prep/runs/full_b12_100e/onnx \
+    --stem best \
+    --test /mnt/d/datasets/visdrone_yolo/images/val \
+    --ref /mnt/d/Projects/uav-rk3588-prep/runs/full_b12_100e/refs.json \
+    --calib /mnt/d/datasets/visdrone_yolo/images/train \
+    --mosaic-meta /mnt/d/datasets/mosaic_eval/mosaic_meta.json \
+    --out runs/full_b12_100e/bench.json
+```
+
+两个参数容易错：
+
+- **`--stem` 要和导出前缀一致**，这里是 `best` 不是默认的 `yolo11n`，否则只会提示「缺 xxx_split.onnx，跳过」
+- **`--calib` 传 train 目录就行**，脚本自己抽 `--calib-limit` 张（默认 40，实测 128 张不会更好）
 
 **产出**：`bench.json` + 控制台三栏表
 **验收**：640 还是不是最优点、切片增益还在不在
 
 ![分辨率与切片对比](assets/bench.png)
 
-### D2. VisDrone 真实集上的三档切片曲线
+### D4. VisDrone 真实集上的三档切片曲线（WSL2，约 10 分钟）
 
-```powershell
-D:\Projects\.venvs\uav-train\Scripts\python examples\bench_tile.py
+```bash
+~/venvs/rknn/bin/python examples/bench_tile.py \
+    --model /mnt/d/Projects/uav-rk3588-prep/runs/full_b12_100e/onnx/best_640_split.onnx \
+    --backend onnx \
+    --test /mnt/d/datasets/visdrone_yolo/images/val \
+    --n 40 \
+    --out runs/full_b12_100e/bench_tile.json
 ```
 
 **产出**：整图 1×1 / 2×2 / 3×3 三档的召回、命中率、单帧耗时
@@ -183,6 +231,23 @@ D:\Projects\.venvs\uav-train\Scripts\python examples\bench_tile.py
 ```bash
 cd /mnt/d/Projects/uav-rk3588-prep
 MODEL=yolo11n CALIB=/mnt/d/datasets/visdrone_yolo/images/train bash scripts/50-yolo-to-rknn.sh
+
+# 7b. 用新权重重测（前提：Windows 侧第 5 步已导出 ONNX 并拆好头）
+~/venvs/rknn/bin/python examples/bench_matrix.py \
+    --onnx-dir /mnt/d/Projects/uav-rk3588-prep/runs/full_b12_100e/onnx \
+    --stem best \
+    --test /mnt/d/datasets/visdrone_yolo/images/val \
+    --ref /mnt/d/Projects/uav-rk3588-prep/runs/full_b12_100e/refs.json \
+    --calib /mnt/d/datasets/visdrone_yolo/images/train \
+    --mosaic-meta /mnt/d/datasets/mosaic_eval/mosaic_meta.json \
+    --out runs/full_b12_100e/bench.json
+
+~/venvs/rknn/bin/python examples/bench_tile.py \
+    --model /mnt/d/Projects/uav-rk3588-prep/runs/full_b12_100e/onnx/best_640_split.onnx \
+    --backend onnx \
+    --test /mnt/d/datasets/visdrone_yolo/images/val \
+    --n 40 \
+    --out runs/full_b12_100e/bench_tile.json
 ```
 
 **为什么中间要拆输出头**：YOLO11 单输出张量转 INT8 后框会全错，必须拆成「框」和「分数」两个张量分别量化（四个坑详见 [`rk3588-deploy-traps.md`](rk3588-deploy-traps.md)）。
@@ -323,9 +388,10 @@ D:\Projects\.venvs\uav-train\Scripts\python examples\visdrone2yolo.py --src D:/d
 # 4. 训练 100 代
 D:\Projects\.venvs\uav-train\Scripts\python examples\train_visdrone.py --epochs 100 --batch 12 --workers 2 --name full_b12_100e
 
-# 5. 重测精度
-D:\Projects\.venvs\uav-train\Scripts\python examples\bench_matrix.py --weights runs/full_b12_100e/weights/best.pt
-D:\Projects\.venvs\uav-train\Scripts\python examples\bench_tile.py
+# 5. 重测精度（Windows 只做导出 + 拆头，量化对比在下面 WSL2 侧第 7 步）
+$PY = "D:\Projects\.venvs\uav-train\Scripts\python.exe"
+& $PY examples\make_ref.py --weights runs\full_b12_100e\weights\best.pt --test D:\datasets\visdrone_yolo\images\val --out-dir runs\full_b12_100e\onnx --ref runs\full_b12_100e\refs.json --mosaic-dir D:\datasets\mosaic_eval --mosaic-groups 10
+foreach ($s in 640,512,416,320) { & $PY examples\split_yolo_head.py --src "runs\full_b12_100e\onnx\best_$s.onnx" --nc 6 }   # --nc 6 必须给，VisDrone 是 6 类
 ```
 
 ### WSL2 侧
