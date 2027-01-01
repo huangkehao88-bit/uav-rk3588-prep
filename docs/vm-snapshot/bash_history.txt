@@ -1,0 +1,31 @@
+sudo apt update
+sudo apt install -y open-vm-tools-desktop openssh-server
+sudo reboot
+vmware-toolbox-cmd -v
+sudo apt update
+sudo apt install -y open-vm-tools-desktop openssh-server
+sudo pkill -9 aptd
+sudo rm -f /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock
+sudo dpkg --configure -a
+sudo bash -c 'echo Acquire::ForceIPv4 ture > /etc/apt/apt.conf.d//99ipv4'
+sudo apt update
+sudo rm /etc/apt/apt.conf.d//99ipv4
+sudo apt-get -o Acquire::ForceIPv4=ture update
+sudo apt-get -o Acquire::ForceIPv4=ture install -y open-vm-tools-desktop openssh-server
+sudo apt-get -o Acquire::ForceIPv4=ture
+udo apt-get -o Acquire::ForceIPv4=tureudo apt-get -o Acquire::ForceIPv4=ture
+sudo apt-get -o Acquire::ForceIPv4=ture install -y --fix-broken
+ip -4 route
+ping -c2 192.168.94.2
+ping -c2 223.5.5.5
+ping -c2 www.baidu.com
+sudo apt-get -o Acquire::ForceIPv4=true install -y open-vm-tolls-desktop openssh-server
+sudo apt-get update
+sudo apt-get install -y open-vm-tools-desktop openssh-server
+sudo systemctl is-active ssh
+sudo apt-get update
+wget -O /tmp/fix.sh http://192.168.94.1:8000/fix.sh
+sudo bash /tmp/fix.sh
+[200~wget -O /tmp/k.sh http://192.168.94.1:8000/setup-key.sh~
+wget -O /tmp/k.sh http://192.168.94.1:8000/setup-key.sh
+bash /tmp/k.sh

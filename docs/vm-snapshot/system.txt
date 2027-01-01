@@ -1,0 +1,6 @@
+Linux hkh-virtual-machine 6.8.0-163-generic #163~22.04.1-Ubuntu SMP PREEMPT_DYNAMIC Thu Dec 10 23:03:08 UTC  x86_64 x86_64 x86_64 GNU/Linux
+No LSB modules are available.
+Distributor ID:	Ubuntu
+Description:	Ubuntu 22.04.5 LTS
+Release:	22.04
+Codename:	jammy
