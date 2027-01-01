@@ -1,0 +1,166 @@
+<?xml version="1.0" ?>
+<!--
+  Gazebo Fortress 世界：俯拍街区测试场景
+
+  从「色块验证」升级为「能当测试环境用」，四件事分开验证，每步可单独回退。
+
+  第 1 步（本文件）：地面真实航拍贴图 + 天空 + 线性雾 + 方向光阴影。
+  第 2 步：无人机改动力学、按航点飞。
+  第 3 步：雾/太阳角/亮度做成可调参数。
+  第 4 步：运动模糊/卷帘/畸变由 camera_effects 节点做后处理（Gazebo 相机本身不支持）。
+
+  ── 关于材质的一个硬结论（别重复试） ──
+  这台机器 WSL2 里 Gazebo 走 llvmpipe 软件渲染，<pbr> 完全不工作：
+  实测同一场景里 car_red 用老式 <ambient>/<diffuse> 能正常显示红色，
+  其余用 <pbr><metal><albedo> 的物体全部渲染成纯黑，地面 albedo_map 也是黑的。
+  所以材质一律用老式 ambient/diffuse/specular；地面贴图改走 OBJ+MTL 内嵌纹理，
+  ogre2 读 mesh 的 map_Kd 比读 PBR albedo_map 稳。
+-->
+<sdf version="1.6">
+  <world name="uav_gz">
+
+    <physics name="4ms" type="ignored">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="ignition-gazebo-physics-system" name="ignition::gazebo::systems::Physics"/>
+    <plugin filename="ignition-gazebo-user-commands-system" name="ignition::gazebo::systems::UserCommands"/>
+    <plugin filename="ignition-gazebo-scene-broadcaster-system" name="ignition::gazebo::systems::SceneBroadcaster"/>
+    <plugin filename="ignition-gazebo-sensors-system" name="ignition::gazebo::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <!-- 场景级设置：环境光偏高，软渲染下暗部才不至于全黑 -->
+    <scene>
+      <ambient>0.324 0.331 0.346 1</ambient>
+      <background>0.518 0.54 0.562 1</background>
+      <sky/>
+      <shadows>true</shadows>
+      <!-- 线性雾：start 开始变淡，end 处全雾。改这两个数就是改能见度 -->
+      <fog>
+        <type>linear</type>
+        <color>0.72 0.75 0.78 1</color>
+        <density>0.5</density>
+        <start>25</start>
+        <end>160</end>
+      </fog>
+    </scene>
+
+    <!-- 太阳：direction 是光线传播方向，改它等于改太阳高度角/方位 -->
+    <light type="directional" name="sun">
+      <pose>0 0 120 0 0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <diffuse>0.59 0.605 0.619 1</diffuse>
+      <specular>0.22 0.22 0.22 1</specular>
+      <direction>-0.341 0.406 -0.848</direction>
+    </light>
+
+    <!-- 补一盏弱反向光，否则背光面纯黑，检测会把阴影当目标 -->
+    <light type="directional" name="fill">
+      <pose>0 0 80 0 0 0</pose>
+      <cast_shadows>false</cast_shadows>
+      <diffuse>0.13 0.144 0.173 1</diffuse>
+      <specular>0.02 0.02 0.02 1</specular>
+      <direction>0.4 -0.3 -0.85</direction>
+    </light>
+
+    <!-- 地面：OBJ 网格 + MTL 贴图（不用 PBR） -->
+    <model name="ground">
+      <static>true</static>
+      <link name="link">
+        <collision name="c">
+          <geometry><plane><normal>0 0 1</normal><size>400 400</size></plane></geometry>
+        </collision>
+        <visual name="v">
+          <geometry>
+            <mesh>
+              <uri>textures/ground.obj</uri>
+              <scale>1 1 1</scale>
+            </mesh>
+          </geometry>
+          <material>
+            <ambient>0.65 0.65 0.65 1</ambient>
+            <diffuse>0.85 0.85 0.85 1</diffuse>
+            <specular>0.05 0.05 0.05 1</specular>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- 下面几个是临时几何目标，第 2 步换成带结构的车辆/建筑 -->
+    <model name="car_red">
+      <static>true</static><pose>3 -1 0.4 0 0 0</pose>
+      <link name="l"><visual name="v">
+        <geometry><box><size>2.2 0.9 0.8</size></box></geometry>
+        <material>
+          <ambient>0.55 0.05 0.05 1</ambient>
+          <diffuse>0.85 0.10 0.10 1</diffuse>
+          <specular>0.2 0.2 0.2 1</specular>
+        </material>
+      </visual></link>
+    </model>
+
+    <model name="car_blue">
+      <static>true</static><pose>-2 3 0.4 0 0 1.2</pose>
+      <link name="l"><visual name="v">
+        <geometry><box><size>2.4 1 0.8</size></box></geometry>
+        <material>
+          <ambient>0.05 0.10 0.50 1</ambient>
+          <diffuse>0.10 0.25 0.90 1</diffuse>
+          <specular>0.25 0.25 0.25 1</specular>
+        </material>
+      </visual></link>
+    </model>
+
+    <model name="car_white">
+      <static>true</static><pose>1 5 0.4 0 0 0.4</pose>
+      <link name="l"><visual name="v">
+        <geometry><box><size>2 0.9 0.8</size></box></geometry>
+        <material>
+          <ambient>0.85 0.85 0.85 1</ambient>
+          <diffuse>0.95 0.95 0.95 1</diffuse>
+          <specular>0.3 0.3 0.3 1</specular>
+        </material>
+      </visual></link>
+    </model>
+
+    <model name="pole">
+      <static>true</static><pose>5 2 1.5 0 0 0</pose>
+      <link name="l"><visual name="v">
+        <geometry><cylinder><radius>0.35</radius><length>3</length></cylinder></geometry>
+        <material>
+          <ambient>0.10 0.30 0.10 1</ambient>
+          <diffuse>0.15 0.55 0.20 1</diffuse>
+          <specular>0.1 0.1 0.1 1</specular>
+        </material>
+      </visual></link>
+    </model>
+
+    <!-- 无人机：机腹相机朝正下方。pose 里绕 y 转 90° 是必须的，写 0 会看到地平线 -->
+    <model name="uav">
+      <static>true</static>
+      <pose>0 0 10 0 0 0</pose>
+      <link name="base_link">
+        <visual name="body">
+          <geometry><box><size>0.45 0.45 0.15</size></box></geometry>
+          <material><ambient>0.08 0.08 0.08 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material>
+        </visual>
+        <sensor name="camera" type="camera">
+          <pose>0 0 -0.1 0 1.5708 0</pose>
+          <always_on>1</always_on>
+          <update_rate>15</update_rate>
+          <visualize>true</visualize>
+          <topic>camera</topic>
+          <camera>
+            <horizontal_fov>1.3962634</horizontal_fov>
+            <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+            <clip><near>0.1</near><far>300</far></clip>
+            <noise><type>gaussian</type><mean>0</mean><stddev>0.004</stddev></noise>
+          </camera>
+        </sensor>
+      </link>
+    </model>
+
+  </world>
+</sdf>
