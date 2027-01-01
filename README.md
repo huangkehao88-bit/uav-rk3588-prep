@@ -1,13 +1,27 @@
-# 无人机视觉 + RK3588 端侧部署 · 环境与部署准备
+# 无人机视觉感知 + RK3588 端侧部署
 
-给「无人机目标检测」项目做的前置准备：**在 WSL2（Ubuntu 22.04）里把环境、数据链路、部署链路都打通，
-等板子和飞机到了直接跑**，而不是等硬件到了再从头装环境。
+一套在航拍画面里**检出目标、跟上它、再把整条链路压进 RK3588 的 NPU** 的实现。
+不是单点 demo：数据、模型、量化、ROS2 节点、仿真闭环、板端延迟，每一环都有能复现的脚本和实测数字。
 
-早期这套东西是在 VMware 虚拟机里搭通的，2027-01 整体迁到 WSL2，Gazebo 实时率从 53.37% 提到 99.62%。
+早期在 VMware 里搭通，2027-01 整体迁到 WSL2，Gazebo 实时率从 53.37% 提到 99.62%。
 迁移过程与实测对比见步骤 5g，**VM 时期的原始数据和截图一并保留**，作为「怎么走到这里」的演进记录。
 
 配套主线仓库：`D:\Projects\snn-jepa`（SNN × 事件视觉 × JEPA）。两者共用一套指标口径
 （精度 / 延迟 / 能耗 / 内存），部署链路的经验可以互相迁移。
+
+## 这个仓库覆盖什么
+
+三块咬在一起：
+
+**视觉感知**。COCO 权重直接跑真实航拍图，召回只有 16.7%——目标太小，一辆车在原图里才 34×36 像素。
+所以在 VisDrone 上重训做域适配，再叠小目标切片（整图 63.5% → 2×2 切片 90.6%，代价是 3.6–4.2 倍耗时），
+上面再加一层跟踪和预测，让目标有稳定 ID、有尾迹、有下一帧位置。
+
+**RK3588 端侧**。ONNX → RKNN 这条转换链，拆输出头避开"框坐标和类别分数共用 scale"这个能让分数整列归零的坑；
+INT8 量化掉 4.7 个点，要一条条排出是校准集、阈值还是算子的问题。NPU 三核、RGA 硬件缩放、VPU 编码的位置都留好了。
+
+**闭环验证**。ROS2 节点 + rosbag 回放，端到端延迟能拆成"推理占多少、图像传输占多少"；
+SITL 里视觉伺服 58 步收敛，障碍避让的贴障余量从 −1.44 m 修到 +1.11 m；Gazebo 出真 3D 画面。
 
 ## 先明确一件事
 
@@ -70,7 +84,8 @@ uav-rk3588-prep/
 ├── docs/
 │   ├── pipeline.md            # ★ 全流程：每一步跑哪个脚本、产出什么、怎么验收
 │   ├── rk3588-npu.md          # ONNX→RKNN→模拟器→板端 的完整链路、量化坑、该测哪些数字
-│   ├── rk3588-deploy-traps.md # ★ 实测踩到的坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢/构建环境
+│   ├── rk3588-deploy-traps.md # ★ 实测踩到的坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢/线程数
+│   ├── infer-bench.md         # ★ 三个推理后端对比：谁更快、后处理占多少、onnxruntime 线程数坑
 │   ├── ros2-uav.md            # ROS2 里做无人机视觉节点的架构、话题设计、SITL 路线
 │   ├── sitl-setup.md          # ★ ArduPilot SITL 编译/启动全程 + 5 个坑（libcanard / 数据流 / 纹理方向）
 │   ├── ros2-servo.md          # ★ 4 节点仿真架构：话题表、一键命令、5 个坑、真机替换对照
@@ -95,7 +110,12 @@ uav-rk3588-prep/
 │   ├── 50-yolo-to-rknn.sh     # ★ 一条命令：权重→ONNX→拆输出头→RKNN INT8→三路验证
 │   ├── 90-demo-ui.sh          # ★ 桌面演示：图像源 + 检测节点 + 实时看板，一屏看完整链路
 │   └── verify_env.sh          # 逐项自检，输出一张「已就绪/缺什么」的表
-└── examples/
+├── pipeline/                  # ★ 视觉流水线：采集→推理→跟踪→预测→画框，每段可单独计时、单独替换
+│   ├── run.py                 # 主程序，--infer 选后端，逐段输出 p50/p95
+│   ├── infer.py               # 三个后端（ultralytics / onnx / rknn），接口统一 infer(bgr) -> list[Box]
+│   ├── track.py               # ByteTrack 简化实现 + 8 维 Kalman + 轨迹线性外推预测
+│   └── types.py               # Frame / Box / Track 数据结构
+├── examples/
     ├── detector_core.py       # 转发垫片 → ros2_ws 包里的 core.py（实现只留一份）
     ├── make_ref.py            # 官方 predict 基准 + 多分辨率 ONNX 导出 + 拼图（小目标）素材
     ├── bench_matrix.py        # ★ 分辨率消融 + 整图/切片对比，出表出 JSON
@@ -108,17 +128,23 @@ uav-rk3588-prep/
     ├── live_view.py           # 实时看板：订阅 /detections/image，画面叠帧率与框数
     ├── visdrone2yolo.py       # ★ VisDrone 标注 → YOLO txt（硬链接图片、保留 6 类、丢 tricycle）
     ├── train_visdrone.py      # ★ 域适配训练入口（--epochs / --batch / --workers / --name）
+    ├── show_train_samples.py  # 抽训练图 + 画标注框，2 列拼图（看清目标到底多大）
     └── ros2_detector_node.py  # 调试入口（不 build 也能跑；实现来自 ros2_ws 的包）
 └── tools/
     ├── dl_visdrone_train.py   # ★ 8 线程分段下载（断点续传 + 合并校验），绕开 GitHub 12 KB/s
+    ├── bench_infer.py         # 三后端单帧耗时对比，拆出前向与后处理各占多少
+    ├── probe_onnx.py          # 扫 onnxruntime 线程数与图优化档位，找最快配置
+    ├── verify_onnx_equiv.py   # 验证换执行配置前后输出完全一致
+    ├── watch_train.py         # tkinter 训练进度窗口（PowerShell 显示 tqdm 必乱码）
     ├── wsl_verify_after_uninstall.sh  # 复验 WSL2 七项（发行版/ROS2/Gazebo/GPU/RKNN/工作空间/文件）
     └── shot_window.py         # 只截目标窗口（按标题匹配 + 裁剪），不截整个桌面
 ```
 
-**已经验证跑通的（2026-12-31，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（完整测试集那次 4.98 MB；更早 18 张图的小样本是 4.69 MB，别混用）+ 三路精度比对 +
+**已经验证跑通的（截至 2027-01-01，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（完整测试集那次 4.98 MB；更早 18 张图的小样本是 4.69 MB，别混用）+ 三路精度比对 +
 ROS2 端到端（`/detections` 正常发布，节点单帧 40–51 ms、端到端 38–76 ms）+ 分辨率消融（640 是最优点，降分辨率是灾难）+
-小目标切片（整图 63.5% → 切片 90.6%）+ **泛化检验**（没参与调参的 48 张上召回 93.0%，只比 test40 低 2.9 pt）。
-数字在 `docs/results.md`，坑在 `docs/rk3588-deploy-traps.md`。
+小目标切片（整图 63.5% → 切片 90.6%）+ **泛化检验**（没参与调参的 48 张上召回 93.0%，只比 test40 低 2.9 pt）+
+**视觉流水线**（跟踪 + 轨迹预测跑通，120 帧实测 infer p50 33 ms / track 0.9 ms / predict 0.3 ms）。
+数字在 `docs/results.md` 与 `docs/infer-bench.md`，坑在 `docs/rk3588-deploy-traps.md`。
 
 ## 上板怎么跑（`ros2_ws`）
 
@@ -178,7 +204,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 每个脚本都可重复执行（先检查后安装，已装就跳过）。
 
-## 进度表：按步骤排（已完成 5 步 + 5 项补强，后 3 步等硬件）
+## 进度表：按步骤排（已完成 5 步 + 6 项补强，后 3 步等硬件）
 
 一张表看走到哪：
 
@@ -196,6 +222,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 5f | Windows 原生 CUDA 训练环境 | ✅ | 单帧 12.30 ms（GPU）vs 28–43 ms（VM CPU）；训练显存 0.83 GB，每代 23.8 s |
 | 5g | WSL2 替代虚拟机 | ✅ | Gazebo 实时率 **99.62%**（VM 53.37%），`/camera` **25.8–29.4 Hz**（VM 10–12 Hz） |
 | 5h | 域适配训练（VisDrone 6471 张） | ⏳ | 数据就绪：train 6471 张 / 335,139 框，val 548 张 / 37,182 框；训练中，训完补 mAP |
+| 5i | 视觉流水线：推理 → 跟踪 → 预测 | ✅ | 120 帧实测 infer p50 33 ms / track 0.9 ms / predict 0.3 ms；后端可切 ultralytics / onnx / rknn |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
