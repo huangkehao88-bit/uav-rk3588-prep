@@ -43,7 +43,9 @@ ultralytics 的 `predict()` 内部自有一套预处理和后处理：resize 方
 
 ## 3. onnxruntime 默认线程数在这个 CPU 上是负优化
 
-这是本次最大的发现，也是最容易踩的坑。
+这是本次最大的发现，也是最容易踩的坑。踩坑细节同时记在
+[`rk3588-deploy-traps.md` 坑 11](rk3588-deploy-traps.md#坑-11onnxruntime-默认线程数让推理慢一倍pc-端基线)，
+那边是「症状 → 根因 → 检查手段」的写法，这边是完整数据。
 
 模型是静态 shape `[1, 3, 640, 640]`，输入张量 float32。同一台机器、同一张输入，只改 `intra_op_num_threads`：
 

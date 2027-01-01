@@ -221,6 +221,7 @@ head -1 install/uav_detector/lib/uav_detector/detector_node  # 确认 shebang
 | 显示端帧率只有 1/4 | 是否在传带框大图 | 只发框，显示端自己合成 |
 | GUI 程序无日志消失 | 是不是 `cv2.imshow` | 换 `rqt_image_view` |
 | 脚本 source ROS 就退出 | 有没有 `set -u` | 去掉 nounset |
+| ONNX 比 ultralytics 还慢 | `intra_op_num_threads` 是不是等于核数 | 改成 8 + 开 `ORT_ENABLE_ALL` |
 
 
 ---
@@ -241,4 +242,66 @@ ps -eo pcpu,comm --sort=-pcpu | head -3     # 必须只剩 gnome-shell 之类
 
 **同时**：单次 `time.perf_counter()` 测 20 次迭代在 8 核 VM 上抖动可达 ±30%。
 **取 6~8 组、每组 30 次，报 min 和 median**，别报单次均值。
+
+---
+
+## 坑 11：onnxruntime 默认线程数让推理慢一倍（PC 端基线）
+
+记录日期：2027-01-01。环境：Windows 11 + i5-14600KF（20 逻辑核）+ onnxruntime 1.32.0。
+
+**现象**：想给板上准备一个纯净的 ONNX 基线，结果换过去比 ultralytics 还慢——前向 58 ms，
+而 ultralytics 的 `predict()` 只要 30 ms。直觉完全反了：轻量运行时怎么会更慢？
+
+**根因**：`onnxruntime` 不传 `SessionOptions` 时，`intra_op_num_threads` 默认取**逻辑核数**。
+单个 640×640 的卷积层数据量喂不满 20 个线程，多出来的线程全在抢内存带宽，同步与上下文切换开销
+盖过并行收益。同一张输入只改这一个参数：
+
+| intra_op 线程 | 前向均值 |
+|---|---|
+| **默认（=20 逻辑核）** | **58.4 ms** |
+| 1 | 84.7 ms |
+| 2 | 49.1 ms |
+| 4 | 31.1 ms |
+| **8** | **29.1 ms** |
+| 20（显式开满） | 67.6 ms |
+
+**8 线程最快，开满 20 线程比 4 线程还慢一倍。**
+
+图优化档位有同样的落差，默认档位不是最快：
+
+| 图优化等级 | 前向均值 |
+|---|---|
+| `ORT_DISABLE_ALL` | 55.9 ms |
+| `ORT_ENABLE_BASIC` | 52.6 ms |
+| `ORT_ENABLE_EXTENDED` | 42.1 ms |
+| **`ORT_ENABLE_ALL`** | **34.6 ms** |
+
+**修法**：`ros2_ws/src/uav_detector/uav_detector/core.py` 的 `OnnxBackend` 已内置自适应，
+默认取 `min(8, 逻辑核数 / 2)` 并显式开到 `ORT_ENABLE_ALL`：
+
+```python
+so = ort.SessionOptions()
+so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+so.intra_op_num_threads = min(8, max(1, (os.cpu_count() or 4) // 2))
+so.inter_op_num_threads = 1
+```
+
+需要覆盖时传 `num_threads=`。注意这个坑**只影响 PC/x86 端**，上板后走 rknnlite 不吃这套配置；
+但「以为核越多越快」这个直觉误区在板端同样成立（NPU 三核不是无脑全开就最快，要实测）。
+
+**检查手段**：`tools/probe_onnx.py` 扫一遍线程数和图优化档位，直接看出哪档最快，
+不要凭感觉配。改完必须验证数值没变——`tools/verify_onnx_equiv.py` 对比新旧配置的输出：
+
+```
+输出张量最大绝对差 : 0.000e+00
+检测结果不一致的图 : 0 / 12
+```
+
+换执行配置只该影响速度，差一点都算改错。
+
+**顺带一个教训**：以上数字是**在 100 代训练同时占满 CPU/GPU 的情况下测的**，
+同一配置两轮测 ultralytics CPU 分别得到 30.3 ms 和 36.1 ms，差 19%。
+这跟坑 10 是同一类错误——**测性能时机器上不能有别的东西在跑**。
+任何要写进文档或简历的精确数字，必须在机器空闲时重测。
+
 
