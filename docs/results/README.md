@@ -23,16 +23,21 @@
 | `calib_bench.txt` | 校准过程日志 |
 | `holdout_bench.json` / `holdout_conf15.json` / `holdout_refs.json` | 48 张泛化检验，置信度 0.15 下召回 93.0% 的出处 |
 | `test40_recheck.json` | test40-hard 困难集复测 |
-| `ref.json` / `refs.json` | 参照框基准（评估用的 ground truth 快照） |
+| `infer_bench.json` | 推理后端单帧耗时（ultralytics / onnx / rknn 三后端对比） |
+| `ref.json` / `refs.json` | 参照框基准。**注意：`refs.json` 里存的是模型自己的输出，不是标注**（`make_ref.py` 用 `boxes_of(model, ...)` 生成）。所以由它算出来的"召回"是**转换一致率**，不是精度。要精度请看 `results.md` 里 `model.val()` 相对标注的那组数 |
 
 ## 关键指标速查
 
+> 下表第一行是**训练权重**口径（`runs/full_b12_100e`），其余全部是 **COCO 80 类预训练权重**口径。
+> 两批数字不能混着引用。
+
 | 项 | 数值 | 数据文件 |
 |---|---|---|
+| **VisDrone 6 类微调 mAP50** | **39.89%**（mAP50-95 22.62%） | `runs/full_b12_100e/results.csv` |
 | ONNX 640 CPU 单帧 | 28–43 ms | `bench.json` |
 | 分辨率消融 640/512/416/320 | 召回 95.9 / 87.6 / 76.5 / 60.0% | `verify640.json` + 同批 bench |
 | INT8 量化损失 | 95.9% → 91.2%，−4.7 pt | `calib_bench.txt` |
-| VisDrone 548 张整图 | 召回 16.7% | `visdrone_val_onnx.json` |
+| VisDrone 548 张整图 | 召回 16.7%（COCO 权重；微调后 39.0%） | `visdrone_val_onnx.json` |
 | VisDrone 2×2 切片 | 召回 30.0% | `visdrone_val_onnx_tile2.json` |
 | VisDrone 3×3 切片 | 召回 37.2% | `visdrone_val_onnx_tile3.json` |
 | 48 张泛化检验 | 召回 93.0%（conf 0.15） | `holdout_conf15.json` |
