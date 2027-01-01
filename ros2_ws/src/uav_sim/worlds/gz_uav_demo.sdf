@@ -160,6 +160,28 @@
           </camera>
         </sensor>
 
+        <!-- 深度相机：单独一台，专给 SLAM 用。
+             为什么不直接换成 rgbd_camera：检测链路（bridge、抓帧脚本）已经
+             在 /camera 上跑通了，换掉要动一堆已验证的东西。分开两台互不影响。
+             分辨率故意给低：rtabmap 本来就会降采样，320x240 够用，
+             而且软渲染下每多渲一帧都是实打实的开销。
+             话题派生为 /rgbd/image、/rgbd/depth_image、/rgbd/points、/rgbd/camera_info -->
+        <sensor name="rgbd" type="rgbd_camera">
+          <pose>0 0 -0.1 0 1.5708 0</pose>
+          <always_on>1</always_on>
+          <update_rate>10</update_rate>
+          <visualize>false</visualize>
+          <topic>rgbd</topic>
+          <camera>
+            <horizontal_fov>1.3962634</horizontal_fov>
+            <image><width>320</width><height>240</height><format>R8G8B8</format></image>
+            <clip><near>0.1</near><far>100</far></clip>
+          </camera>
+          <depth_camera>
+            <clip><near>0.1</near><far>50</far></clip>
+          </depth_camera>
+        </sensor>
+
         <!-- IMU：视觉惯性里程计要用。噪声按消费级 MEMS 量级给，
              真机上从飞控经 MAVROS 拿到的是同一量级 -->
         <sensor name="imu" type="imu">
