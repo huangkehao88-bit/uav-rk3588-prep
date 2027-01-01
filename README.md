@@ -136,7 +136,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 每个脚本都可重复执行（先检查后安装，已装就跳过）。
 
-## 进度表：按步骤排（已完成 5 步 + 3 项补强，后 3 步等硬件）
+## 进度表：按步骤排（已完成 5 步 + 4 项补强，后 3 步等硬件）
 
 一张表看走到哪：
 
@@ -151,6 +151,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 5c | 圆柱障碍避让（SITL 可验） | ✅ | 贴障余量 −1.44 m → **+1.11 m**，路径 1.79× |
 | 5d | 真实无人机视角下限（VisDrone 548 张） | ✅ | 整图召回 **16.7%** → 2×2 30.0% → 3×3 37.2%；2×2 贵 3.96× |
 | 5e | Gazebo 图像源（无 GPU 虚拟机） | ✅ | 软渲染 53.4% 实时率，`/camera` 10–12 Hz / 640×480，检测节点直连 |
+| 5f | Windows 原生 CUDA 训练环境 | ✅ | 单帧 12.30 ms（GPU）vs 28–43 ms（VM CPU）；训练显存 0.83 GB，每代 23.8 s |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -352,6 +353,38 @@ ros2 run uav_detector detector_node --ros-args \
 
 **Gazebo 不能替代 SITL**：它给"真 3D 场景 + 图像"，SITL 给"真实飞控动力学 + MAVLink"。
 现在的最佳用途是造一个能出图的世界、学 SDF 与传感器仿真，视觉伺服闭环继续走 SITL。
+
+### 5f. Windows 原生 CUDA：训练时还能打游戏 ✅
+
+虚拟机把链路跑通了，但**VMware 不把 CUDA 直通给 guest**，所以 VM 里永远训不了。
+双系统会让人训练时进不了 Windows，WSL2 要开 Hyper-V 拖慢现有 VM —— 三条路都不通，
+最后走 **Windows 原生 CUDA**：零重启、100% 性能、和游戏共存。
+
+```powershell
+# 关键：pypi 的 torch 是 CPU 版，必须从 CUDA 索引装带 +cuXXX 的轮子
+# 且官方源会卡死（实测 0.33 MB/s、1550MB 处停住），走 SJTU 镜像直下 61 MB/s
+curl.exe -L -o torch.whl "https://mirror.sjtu.edu.cn/pytorch-wheels/cu130/torch-2.14.1%2Bcu130-cp312-cp312-win_amd64.whl"
+pip install torch.whl
+```
+
+实测（RTX 5060 Ti 8 GB / sm_120 / 驱动 621.47）：
+
+| 项 | 数字 |
+|---|---|
+| 单帧推理（GPU FP32） | **12.30 ms**（81.3 FPS） |
+| 单帧推理（VM 纯 CPU，对比） | 28–43 ms |
+| 训练显存（batch 4 / 640） | **0.83 GB**（8 GB 的 10%） |
+| 每代耗时（548 张） | 23.8 秒 |
+| 3 代 mAP50 | 0.161 → 0.206 → 0.228 |
+
+**最值得记的一句话**：桌面卡 12 ms vs RK3588 NPU 预期 10–30 ms，性能接近但功耗差 20 倍
+—— 这就是边缘部署的全部理由。
+
+![GPU 训练进行中](docs/assets/train_win_02_training.png)
+![模型在 VisDrone 上的预测](docs/assets/step9_visdrone_pred.jpg)
+
+完整版见 [`docs/train-env.md`](docs/train-env.md)（含六个坑：CPU 轮子、官方源卡死、
+cu130 比 cu128 小 850 MB、版本天花板、别只信 `is_available()`、`max_det=300` 截断）。
 
 ## 后面需要做的（步骤 6–8，全部等硬件）
 
