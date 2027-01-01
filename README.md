@@ -136,7 +136,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 
 每个脚本都可重复执行（先检查后安装，已装就跳过）。
 
-## 进度表：按步骤排（已完成 5 步 + 4 项补强，后 3 步等硬件）
+## 进度表：按步骤排（已完成 5 步 + 5 项补强，后 3 步等硬件）
 
 一张表看走到哪：
 
@@ -152,6 +152,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 5d | 真实无人机视角下限（VisDrone 548 张） | ✅ | 整图召回 **16.7%** → 2×2 30.0% → 3×3 37.2%；2×2 贵 3.96× |
 | 5e | Gazebo 图像源（无 GPU 虚拟机） | ✅ | 软渲染 53.4% 实时率，`/camera` 10–12 Hz / 640×480，检测节点直连 |
 | 5f | Windows 原生 CUDA 训练环境 | ✅ | 单帧 12.30 ms（GPU）vs 28–43 ms（VM CPU）；训练显存 0.83 GB，每代 23.8 s |
+| 5g | WSL2 替代虚拟机 | ✅ | Gazebo 实时率 **99.62%**（VM 53.37%），`/camera` **25.8–29.4 Hz**（VM 10–12 Hz） |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -385,6 +386,45 @@ pip install torch.whl
 
 完整版见 [`docs/train-env.md`](docs/train-env.md)（含六个坑：CPU 轮子、官方源卡死、
 cu130 比 cu128 小 850 MB、版本天花板、别只信 `is_available()`、`max_det=300` 截断）。
+
+### 5g. WSL2 替代虚拟机：Gazebo 快了一倍 ✅
+
+虚拟机固定吃 7.7 GB 内存、文件要 scp、虚拟盘只剩 6.7 GB。换成 WSL2 后这些都解决了，
+**唯一要验的是 Gazebo 能不能渲染**——第一次直接崩：
+
+```
+Ogre::UnimplementedException: in GL3PlusTextureGpu::copyTo
+```
+
+根因：Ogre-Next 需要 OpenGL 4.3+ 的 `glCopyImageSubData`，而 **WSLg 的 d3d12 后端只给 4.2**。
+强制走 llvmpipe（OpenGL 4.5）就通了：
+
+```bash
+export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
+  /mnt/d/Projects/uav-rk3588-prep/ros2_ws/src/uav_sim/worlds/gz_uav_demo.sdf
+```
+
+同一个世界文件、同样的双引擎参数，只换环境，实测：
+
+| 项 | VMware | **WSL2** |
+|---|---|---|
+| Gazebo 实时率 | 53.37% | **99.62%** |
+| `/camera` 频率 | 10–12 Hz | **25.8–29.4 Hz** |
+| 内存 | 固定 7.7 GB | 按需几百 MB |
+| 文件 | 要 scp | `/mnt/d` 直通 |
+
+**为什么反而更快**：WSL2 的 CPU 是原生的，llvmpipe 软件渲染全速跑；VM 的 8 个 vCPU 是虚拟化的。
+注意两个环境跑 Gazebo **都是纯 CPU 渲染**——GPU 直通在 WSL2 里确实开了（`nvidia-smi` 能看到
+5060 Ti），但 OpenGL 走 d3d12 只有 4.2，Gazebo 吃不到。
+
+![Gazebo 在 WSL2 里渲染](docs/assets/wsl_gz_03.jpg)
+![相机画面经 ros_gz_bridge 到 ROS2](docs/assets/wsl_rqt_camera.jpg)
+
+**还没验证、删 VM 之前要补**：USB 直通（usbipd-win）、局域网 DDS、ArduPilot SITL、
+在 WSL 里编译 `uav_detector`。全通过再删 VM，磁盘文件留着不占运行时资源。
+
+完整版见 [`docs/wsl2-env.md`](docs/wsl2-env.md)。
 
 ## 后面需要做的（步骤 6–8，全部等硬件）
 
