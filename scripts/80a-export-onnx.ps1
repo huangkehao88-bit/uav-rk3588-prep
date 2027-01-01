@@ -34,8 +34,35 @@ if (-not (Test-Path -LiteralPath $W)) {
     Write-Host "   训练还没跑完？先看 runs\$Run\results.csv 到第几代了。"
     exit 1
 }
+
+# 关键：best.pt 每代都会更新，光看它存不存在会误判成"训练已结束"。
+# 真正的判据是训练进程还在不在。
+$csvPath  = Join-Path $Repo "runs\$Run\results.csv"
+$doneEpoch = 0
+if (Test-Path -LiteralPath $csvPath) {
+    $doneEpoch = (Get-Content -LiteralPath $csvPath).Count - 1
+}
+
+$trainProc = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like "*train_visdrone*" }
+
+if ($trainProc) {
+    Write-Host "!! 训练进程还在跑（PID $($trainProc.ProcessId -join ',')，已完成 $doneEpoch 代）" -ForegroundColor Red
+    Write-Host "   现在跑重测只能拿到中间权重，数字作废，而且会和训练抢 CPU。" -ForegroundColor Red
+    Write-Host "   等训练结束再来。进度看 runs\$Run\results.csv。" -ForegroundColor Yellow
+    exit 1
+}
+
+# 进程没了但代数明显偏少，多半是中途崩了
+if (Test-Path -LiteralPath $csvPath -and $doneEpoch -lt 10) {
+    Write-Host "!! 训练只完成 $doneEpoch 代就退出了，可能中途崩过" -ForegroundColor Red
+    Write-Host "   看 runs\train_full_b12.log 末尾有没有 traceback。" -ForegroundColor Yellow
+    exit 1
+}
+
 $sizeMB = [math]::Round((Get-Item -LiteralPath $W).Length / 1MB, 2)
 Write-Host "权重 : $W ($sizeMB MB)"
+Write-Host "状态 : 训练已结束，共 $doneEpoch 代" -ForegroundColor Green
 Write-Host "测试 : $ValDir"
 Write-Host ""
 
