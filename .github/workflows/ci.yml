@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: 装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy pytest
+
+      - name: 语法检查
+        # compileall 只解析不导入，所以 rclpy / ultralytics / ign 这些
+        # 在 CI 里没有的包不会导致失败
+        run: |
+          python -m compileall -q pipeline examples tests ros2_ws/src/uav_sim/scripts
+          echo "全部文件语法通过"
+
+      - name: 单元测试
+        # 只测不依赖模型和 ROS2 的部分：数据结构、IoU、Kalman、ByteTrack、外推
+        run: pytest tests/ -v --no-header
+
+  docs-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查文档引用的图片是否都存在
+        run: |
+          python - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          root = Path(".")
+          missing = []
+          checked = 0
+
+          for md in list(root.glob("*.md")) + list(root.glob("docs/*.md")):
+              text = md.read_text(encoding="utf-8", errors="ignore")
+              refs = re.findall(r'!\[[^\]]*\]\(([^)]+)\)', text)
+              refs += re.findall(r'<img\s+src="([^"]+)"', text)
+              for ref in refs:
+                  if ref.startswith(("http://", "https://", "data:")):
+                      continue
+                  checked += 1
+                  target = (md.parent / ref).resolve()
+                  if not target.exists():
+                      missing.append(f"{md} -> {ref}")
+
+          print(f"检查了 {checked} 个图片引用")
+          if missing:
+              print("以下引用找不到文件：")
+              for m in missing:
+                  print("  " + m)
+              sys.exit(1)
+          print("全部存在")
+          PY
+
+      - name: 检查文档里没有残留的求职表述
+        # 仓库对外只讲技术判断，不讲"简历上怎么写"
+        run: |
+          if grep -rn "简历\|面试官\|求职\|offer" --include="*.md" .; then
+            echo "发现求职相关表述，需要改成技术表述"
+            exit 1
+          fi
+          echo "没有求职表述"

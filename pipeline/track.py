@@ -244,4 +244,6 @@ def predict_next(tracks: list[Track], horizon: int = 1) -> None:
         idx = np.arange(n, dtype=np.float64)
         vx = np.polyfit(idx, pts[:, 0], 1)[0]
         vy = np.polyfit(idx, pts[:, 1], 1)[0]
-        t.predicted = (t.box.cx + vx * horizon, t.box.cy + vy * horizon)
+        # 以历史最后一点为基准，不用 box.cx。box 可能已经被 Kalman 预测更新过，
+        # 和 history 的最后一次观测存在偏差；基准取观测值更可靠。
+        t.predicted = (pts[-1, 0] + vx * horizon, pts[-1, 1] + vy * horizon)
