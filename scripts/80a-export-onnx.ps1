@@ -54,7 +54,7 @@ if ($trainProc) {
 }
 
 # 进程没了但代数明显偏少，多半是中途崩了
-if (Test-Path -LiteralPath $csvPath -and $doneEpoch -lt 10) {
+if ((Test-Path -LiteralPath $csvPath) -and ($doneEpoch -lt 10)) {
     Write-Host "!! 训练只完成 $doneEpoch 代就退出了，可能中途崩过" -ForegroundColor Red
     Write-Host "   看 runs\train_full_b12.log 末尾有没有 traceback。" -ForegroundColor Yellow
     exit 1
