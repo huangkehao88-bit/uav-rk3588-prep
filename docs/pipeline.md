@@ -288,7 +288,7 @@ bash scripts/60a-board-bench.sh ~/models/yolo11n_640_int8.rknn ~/datasets/test40
 ```
 
 **产出**：单帧 ms / FPS / SoC 温度 / 频率 / 2×2 切片扛不扛得住
-这是现在唯一缺的、也是面试必被问的数字。
+这是整条链路里唯一还缺的数字，其他都能在 PC 上测。
 
 ![板端基准脚本逻辑验证](assets/board_bench_mock.png)
 
