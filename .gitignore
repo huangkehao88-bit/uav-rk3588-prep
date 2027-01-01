@@ -28,3 +28,8 @@ outputs/
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
+
+# 大模型文件留在本地（可 scripts/50-yolo-to-rknn.sh 重跑），仓库只存实验数据
+models/
+!docs/results/calib_dataset.txt
+

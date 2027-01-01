@@ -1,0 +1,26 @@
+{
+  "1x1": {
+    "ms_mean": 32.68,
+    "ms_median": 32.02,
+    "ms_p90": 36.88,
+    "fps_mean": 30.6,
+    "boxes_per_img": 10.9,
+    "slowdown_vs_1x1": 1.0
+  },
+  "2x2": {
+    "ms_mean": 129.43,
+    "ms_median": 127.03,
+    "ms_p90": 145.16,
+    "fps_mean": 7.73,
+    "boxes_per_img": 26.9,
+    "slowdown_vs_1x1": 3.96
+  },
+  "3x3": {
+    "ms_mean": 285.7,
+    "ms_median": 277.47,
+    "ms_p90": 306.91,
+    "fps_mean": 3.5,
+    "boxes_per_img": 36.2,
+    "slowdown_vs_1x1": 8.74
+  }
+}

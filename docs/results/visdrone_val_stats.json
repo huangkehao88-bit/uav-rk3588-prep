@@ -1,0 +1,34 @@
+{
+  "dataset": "VisDrone2019-DET-val",
+  "n_img": 548,
+  "imgsz": 640,
+  "boxes_total_in_annotations": 40169,
+  "boxes_kept": 37182,
+  "boxes_dropped": {
+    "tricycle": 1045,
+    "awning-tricycle": 532,
+    "others": 32,
+    "ignored-region": 1378
+  },
+  "per_coco_class": {
+    "car": 16039,
+    "person": 13969,
+    "motorcycle": 4886,
+    "bicycle": 1287,
+    "truck": 750,
+    "bus": 251
+  },
+  "boxes_per_img": {
+    "mean": 67.9,
+    "median": 64.0,
+    "max": 317
+  },
+  "size_px_at_imgsz": {
+    "lt_8": 6731,
+    "lt_16": 20322,
+    "lt_32": 32002,
+    "ge_32": 5180,
+    "median": 14.78
+  },
+  "note": "size 为 sqrt(w640*h640) 的等效边长；COCO 的 small 定义是边长 <32 px"
+}
