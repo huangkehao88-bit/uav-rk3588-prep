@@ -23,6 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .infer import build_infer
 from .track import ByteTrack, predict_next
 from .types import Box, Frame
 
@@ -117,38 +118,6 @@ class VideoCapture:
         self.cap.release()
 
 
-# ---------------------------------------------------------------- 推理
-class UltralyticsInfer:
-    """用 ultralytics 直接推理。简单可靠，作为「软件基线」。
-
-    上板后换成 RknnInfer（rknnlite），接口一致：infer(bgr) -> list[Box]
-    """
-
-    def __init__(self, model: str, conf: float = 0.35, iou: float = 0.45,
-                 imgsz: int = 640, device: int | str = 0):
-        from ultralytics import YOLO
-        self.model = YOLO(model)
-        self.conf = conf
-        self.iou = iou
-        self.imgsz = imgsz
-        self.device = device
-
-    def infer(self, bgr: np.ndarray) -> list[Box]:
-        r = self.model.predict(
-            bgr, imgsz=self.imgsz, conf=self.conf, iou=self.iou,
-            device=self.device, verbose=False, max_det=300,
-        )[0]
-        out: list[Box] = []
-        if r.boxes is None or len(r.boxes) == 0:
-            return out
-        xyxy = r.boxes.xyxy.cpu().numpy()
-        conf = r.boxes.conf.cpu().numpy()
-        cls = r.boxes.cls.cpu().numpy().astype(int)
-        for (x1, y1, x2, y2), c, k in zip(xyxy, conf, cls):
-            out.append(Box(float(x1), float(y1), float(x2), float(y2), float(c), int(k)))
-        return out
-
-
 # ---------------------------------------------------------------- 画框
 def draw(frame: np.ndarray, tracks, show_trail: bool = True, show_pred: bool = True):
     """把轨迹画到帧上。
@@ -191,6 +160,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True, help="视频文件或图片目录")
     ap.add_argument("--prefix", default="", help="图片目录时按文件名前缀过滤出一段连续帧")
+    ap.add_argument("--infer", default="ultralytics",
+                    choices=["ultralytics", "onnx", "rknn"],
+                    help="推理后端：ultralytics 最快（调参用）、"
+                         "onnx 与 rknn 共用前后处理（精度基线）、rknn 板端")
     ap.add_argument("--model", default="yolo11n.pt")
     ap.add_argument("--conf", type=float, default=0.35)
     ap.add_argument("--iou", type=float, default=0.45)
@@ -213,7 +186,8 @@ def main():
         cap = VideoCapture(args.source, args.limit)
     print(f"源：{args.source}   共 {len(cap)} 帧")
 
-    infer = UltralyticsInfer(args.model, args.conf, args.iou, args.imgsz, args.device)
+    infer = build_infer(args.infer, args.model, args.conf, args.iou, args.imgsz, args.device)
+    print(f"后端：{args.infer}  {args.model}")
     tracker = ByteTrack(high_thresh=args.high, low_thresh=args.low,
                         min_hits=args.min_hits) if not args.no_track else None
 

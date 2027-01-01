@@ -52,13 +52,32 @@ def merge_outputs(outs: list[np.ndarray]) -> np.ndarray:
 
 
 class OnnxBackend:
-    """VM 阶段的替代后端：同一套预处理/后处理，便于对比 RKNN 的精度。"""
+    """PC 端后端：同一套预处理/后处理，便于和 RKNN 对拍精度。
 
-    def __init__(self, model_path: str, imgsz: int = 640, conf: float = 0.35, iou: float = 0.45):
+    **线程数是这个后端最大的坑**：onnxruntime 默认把 intra_op 线程数设成逻辑核数，
+    在 20 逻辑核的机器上实测前向 58 ms，而 8 线程只要 29 ms——核开满反而退化，
+    因为单个 640×640 的卷积层数据量不够喂满 20 个线程，多出来的线程全在抢内存带宽。
+    所以这里默认自动取 `min(8, 物理并行度/2)`，也可以显式传 num_threads 覆盖。
+
+    图优化必须显式开到 ORT_ENABLE_ALL：默认档位实测 52 ms，开满 34 ms。
+    """
+
+    def __init__(self, model_path: str, imgsz: int = 640, conf: float = 0.35,
+                 iou: float = 0.45, num_threads: int = 0):
+        import os
+
         import onnxruntime as ort
 
-        self.sess = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        so = ort.SessionOptions()
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        if num_threads <= 0:
+            num_threads = min(8, max(1, (os.cpu_count() or 4) // 2))
+        so.intra_op_num_threads = num_threads
+        so.inter_op_num_threads = 1
+
+        self.sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
         self.name = self.sess.get_inputs()[0].name
+        self.num_threads = num_threads
         self.imgsz = imgsz
         self.conf = conf
         self.iou = iou
