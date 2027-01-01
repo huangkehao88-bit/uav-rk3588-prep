@@ -238,10 +238,16 @@ class TiledVerifyBackend:
 
 
 def postprocess_yolo(pred: np.ndarray, r: float, left: int, top: int, w: int, h: int,
-                     conf: float = 0.35, iou: float = 0.45, max_det: int = 50) -> list[Box]:
+                     conf: float = 0.35, iou: float = 0.45, max_det: int = 300) -> list[Box]:
     """YOLOv8/v11 输出 (1, 4+nc, N)，坐标在 letterbox 画布上 → 反算回原图。
 
     NMS 按类别分别做：不同类别的框重叠不应互相压制（原骨架写死 cls==0 是个真 bug）。
+
+    max_det 默认 300，不是 50。50 是 COCO 那种"每图几个目标"的场景下的习惯值，
+    在 VisDrone 这种单图 67.9 个目标、最多 317 个的航拍图上会直接砍掉一半以上检出。
+    实测：8 张图 max_det=50 出 325 框，放到 300 出 511 框（+57%），
+    再放到 1000 还是 511 —— 300 就够，不用更大。
+    代价是 NMS 里候选数变多（下面 order 取 max_det*3），但提前 break 让实际开销可控。
     """
     p = pred[0] if pred.ndim == 3 else pred
     if p.shape[0] < p.shape[1]:

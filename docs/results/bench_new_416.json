@@ -1,0 +1,48 @@
+{
+ "conf": 0.25,
+ "iou": 0.45,
+ "n_test_img": 548,
+ "n_ref_box": 26253,
+ "resolution": [
+  {
+   "imgsz": 416,
+   "fp32": {
+    "n_img": 548,
+    "n_ref": 26253,
+    "n_det": 20218,
+    "n_hit": 16450,
+    "recall": 0.6266,
+    "hit_rate": 0.8136,
+    "iou_mean": 0.8015,
+    "dscore": -0.0751,
+    "ms_median": 18.0
+   },
+   "rknn_fp": {
+    "n_img": 548,
+    "n_ref": 26253,
+    "n_det": 20196,
+    "n_hit": 16430,
+    "recall": 0.6258,
+    "hit_rate": 0.8135,
+    "iou_mean": 0.8009,
+    "dscore": -0.0751,
+    "ms_median": 115.0,
+    "size_mb": 6.88
+   },
+   "size_mb": 4.327,
+   "build_s": 5.3,
+   "int8": {
+    "n_img": 548,
+    "n_ref": 26253,
+    "n_det": 22134,
+    "n_hit": 15064,
+    "recall": 0.5738,
+    "hit_rate": 0.6806,
+    "iou_mean": 0.7286,
+    "dscore": -0.0695,
+    "ms_median": 119.3
+   }
+  }
+ ],
+ "mosaic": {}
+}

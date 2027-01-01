@@ -25,6 +25,11 @@
 | `test40_recheck.json` | test40-hard 困难集复测 |
 | `infer_bench.json` | 推理后端单帧耗时（ultralytics / onnx / rknn 三后端对比） |
 | `ref.json` / `refs.json` | 参照框基准。**注意：`refs.json` 里存的是模型自己的输出，不是标注**（`make_ref.py` 用 `boxes_of(model, ...)` 生成）。所以由它算出来的"召回"是**转换一致率**，不是精度。要精度请看 `results.md` 里 `model.val()` 相对标注的那组数 |
+| **以下为新权重（6 类微调）口径** | |
+| `gt_refs.json` / `gt_stats.json` | **真标注**（37,182 框），由 `visdrone_to_refs.py` 从 VisDrone XML 转来。这是算"真实召回"该用的参照 |
+| `gt_{640,512,416,320}_onnx.json` | 四档分辨率、ONNX 后端、**相对标注**的召回（51.4 / 45.2 / 38.7 / 30.7%） |
+| `gt_tile{2x2,3x3}_onnx.json` | 切片召回（64.1 / 65.2%） |
+| `bench_new_{640,512,416,320}.json` | 同四档的 ONNX vs RKNN 浮点 vs INT8 转换一致率与体积。**注意这里的"召回"是相对模型输出，不是相对标注** |
 
 ## 关键指标速查
 
@@ -34,12 +39,15 @@
 | 项 | 数值 | 数据文件 |
 |---|---|---|
 | **VisDrone 6 类微调 mAP50** | **39.89%**（mAP50-95 22.62%） | `runs/full_b12_100e/results.csv` |
+| **6 类微调整图召回（相对标注）** | **51.4%** | `gt_640_onnx.json` |
+| **6 类微调 2×2 切片召回** | **64.1%** | `gt_tile2x2_onnx.json` |
+| **6 类微调 INT8 量化损失** | 98.4% → 84.4%，**−14.0 pt** | `bench_new_640.json` |
 | ONNX 640 CPU 单帧 | 28–43 ms | `bench.json` |
-| 分辨率消融 640/512/416/320 | 召回 95.9 / 87.6 / 76.5 / 60.0% | `verify640.json` + 同批 bench |
-| INT8 量化损失 | 95.9% → 91.2%，−4.7 pt | `calib_bench.txt` |
-| VisDrone 548 张整图 | 召回 16.7%（COCO 权重；微调后 39.0%） | `visdrone_val_onnx.json` |
-| VisDrone 2×2 切片 | 召回 30.0% | `visdrone_val_onnx_tile2.json` |
-| VisDrone 3×3 切片 | 召回 37.2% | `visdrone_val_onnx_tile3.json` |
+| 分辨率消融 640/512/416/320（COCO） | 召回 95.9 / 87.6 / 76.5 / 60.0% | `verify640.json` + 同批 bench |
+| INT8 量化损失（COCO） | 95.9% → 91.2%，−4.7 pt | `calib_bench.txt` |
+| VisDrone 548 张整图（COCO） | 召回 16.7%（微调后 51.4%） | `visdrone_val_onnx.json` |
+| VisDrone 2×2 切片（COCO） | 召回 30.0% | `visdrone_val_onnx_tile2.json` |
+| VisDrone 3×3 切片（COCO） | 召回 37.2% | `visdrone_val_onnx_tile3.json` |
 | 48 张泛化检验 | 召回 93.0%（conf 0.15） | `holdout_conf15.json` |
 
 ## 复现方式
