@@ -1,0 +1,13 @@
+#!/bin/bash
+# xrdp 会话：GNOME 原生桌面（Ubuntu 22.04 默认观感）
+# 必须清掉 WSLg 残留的 Wayland 变量，否则 GNOME 也会去连 wayland-0 而崩
+unset WAYLAND_DISPLAY
+unset WAYLAND_SOCKET
+export XDG_SESSION_TYPE=x11
+export GDK_BACKEND=x11
+export QT_QPA_PLATFORM=xcb
+export XDG_CURRENT_DESKTOP=ubuntu:GNOME
+export GNOME_SHELL_SESSION_MODE=ubuntu
+export LIBGL_ALWAYS_SOFTWARE=1
+export GALLIUM_DRIVER=llvmpipe
+exec dbus-run-session -- gnome-session --session=ubuntu
