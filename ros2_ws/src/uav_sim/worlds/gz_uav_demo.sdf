@@ -159,7 +159,38 @@
             <noise><type>gaussian</type><mean>0</mean><stddev>0.004</stddev></noise>
           </camera>
         </sensor>
+
+        <!-- IMU：视觉惯性里程计要用。噪声按消费级 MEMS 量级给，
+             真机上从飞控经 MAVROS 拿到的是同一量级 -->
+        <sensor name="imu" type="imu">
+          <pose>0 0 0 0 0 0</pose>
+          <always_on>1</always_on>
+          <update_rate>200</update_rate>
+          <visualize>false</visualize>
+          <topic>imu</topic>
+          <imu>
+            <angular_velocity>
+              <x><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></x>
+              <y><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></y>
+              <z><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></z>
+            </angular_velocity>
+            <linear_acceleration>
+              <x><noise type="gaussian"><mean>0</mean><stddev>0.017</stddev></noise></x>
+              <y><noise type="gaussian"><mean>0</mean><stddev>0.017</stddev></noise></y>
+              <z><noise type="gaussian"><mean>0</mean><stddev>0.017</stddev></noise></z>
+            </linear_acceleration>
+          </imu>
+        </sensor>
       </link>
+
+      <!-- 里程计真值：跑 SLAM 时拿它当基准算轨迹误差（ATE/RPE）。
+           没有真值就只能看轨迹"像不像"，看不出差多少 -->
+      <plugin filename="ignition-gazebo-odometry-publisher-system"
+              name="ignition::gazebo::systems::OdometryPublisher">
+        <odom_frame>odom</odom_frame>
+        <robot_base_frame>base_link</robot_base_frame>
+        <dimensions>3</dimensions>
+      </plugin>
     </model>
 
   </world>

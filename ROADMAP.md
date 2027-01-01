@@ -111,9 +111,9 @@
 |---|---|---|---|
 | 6.1 | `tools/` 清理，138 个一次性脚本归档到 `tools/archive/` | ✅ | — |
 | 6.2 | 本 ROADMAP | ✅ | — |
-| 6.3 | `docs/benchmarks.md` 集中所有实测数字，单列未测项 | ⬜ | — |
+| 6.3 | `docs/benchmarks.md` 集中所有实测数字，单列未测项 | ✅ | — |
 | 6.4 | `safety_guard` 安全层：检测不直接驱动控制 | ✅ | — |
-| 6.5 | CI：语法检查 + 关键脚本冒烟测试 | ⬜ | 6.3 |
+| 6.5 | CI：语法检查 + 关键脚本冒烟测试 | ✅ | 6.3 |
 
 **6.4 和 6.5 是参照 Kestrel / SkyInterceptor 补的**。Kestrel 的设计是「每个 AI 系统给的都只是建议，safety guard 节点握最终控制权」；SkyInterceptor 让两个 planner 都只能发 `/setpoint/raw`，安全层独占 `/setpoint/safe`。这套思路在真机上是必须的，仿真里提前搭好，上板不会推翻重来。
 
