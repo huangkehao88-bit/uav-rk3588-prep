@@ -73,14 +73,29 @@ class OnnxBackend:
 
 
 class RknnBackend:
-    """板端：rknn-toolkit-lite2，INT8 模型，NHWC uint8 直接喂（量化在模型里做）。"""
+    """板端：rknn-toolkit-lite2，INT8 模型，NHWC uint8 直接喂（量化在模型里做）。
+
+    PC 上没有 rknnlite（那是板端的 C 运行时），会自动回退到 rknn-toolkit2 的模拟器
+    （`rknn.api.RKNN`）。两者接口几乎一致，差别是 NPU 核数配置只在 lite 上有。
+    这样同一份评测脚本在 PC 和板子上跑的是同一个类，不会出现"PC 测的是一套、板端跑的是另一套"。
+    注意模拟器速度不代表板端速度，只用来验证精度和链路。
+    """
 
     def __init__(self, model_path: str, imgsz: int = 640, conf: float = 0.35, iou: float = 0.45):
-        from rknnlite.api import RKNNLite
+        self.runtime = "lite"
+        try:
+            from rknnlite.api import RKNNLite
 
-        self.lite = RKNNLite()
-        assert self.lite.load_rknn(model_path) == 0, "load_rknn 失败"
-        assert self.lite.init_runtime(core_mask=RKNNLite.NPU_CORE_0_1_2) == 0, "init_runtime 失败"
+            self.lite = RKNNLite()
+            assert self.lite.load_rknn(model_path) == 0, "load_rknn 失败"
+            assert self.lite.init_runtime(core_mask=RKNNLite.NPU_CORE_0_1_2) == 0, "init_runtime 失败"
+        except ImportError:
+            from rknn.api import RKNN
+
+            self.runtime = "sim"
+            self.lite = RKNN(verbose=False)
+            assert self.lite.load_rknn(model_path) == 0, "load_rknn 失败"
+            assert self.lite.init_runtime() == 0, "init_runtime 失败"
         self.imgsz = imgsz
         self.conf = conf
         self.iou = iou

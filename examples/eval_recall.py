@@ -29,7 +29,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ros2_ws" / "src" / "uav_detector"))
-from uav_detector.core import OnnxBackend, RknnBackend  # noqa: E402
+from uav_detector.core import OnnxBackend, RknnBackend, TiledBackend  # noqa: E402
 
 
 def iou(a: list[float], b: list[float]) -> float:
@@ -70,6 +70,7 @@ def main() -> int:
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--iou", type=float, default=0.5, help="命中判据（默认 0.5，和历史一致）")
     ap.add_argument("--out", default="eval.json")
+    ap.add_argument("--tile", default="", help="切片网格，如 2x2 / 3x3；空=整图输入")
     ap.add_argument("--tag", default="")
     args = ap.parse_args()
 
@@ -87,6 +88,12 @@ def main() -> int:
         if args.backend == "rknn"
         else OnnxBackend(args.model, imgsz=args.imgsz, conf=args.conf)
     )
+    if args.tile:
+        # 切片：把大图切 nx×ny 个带重叠的窗口分别放大到 imgsz 再合并（SAHI 那套）。
+        # NMS 阈值固定 0.45，和命中判据 --iou 解耦，否则调命中阈值会顺带改 NMS。
+        nx, ny = (int(v) for v in args.tile.lower().split("x"))
+        backend = TiledBackend(backend, nx=nx, ny=ny, conf=args.conf, iou=0.45)
+        print(f"[tile] {nx}x{ny} 切片，重叠 0.2")
 
     n_ref = n_hit = n_det = 0
     per_img = []
