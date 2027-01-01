@@ -70,7 +70,18 @@ def main() -> None:
             try:
                 x = torch.rand(b, 3, a.imgsz, a.imgsz, device="cuda")
                 out = net(x)
-                loss = sum(v.float().sum() for v in (out if isinstance(out, (list, tuple)) else [out]))
+                # ultralytics 8.4 的 detect 头 forward 返回 dict（更早版本返回 list/tuple），
+                # 三种都兼容，只取张量算 loss，纯估显存用
+                if isinstance(out, dict):
+                    tensors = [v for v in out.values() if torch.is_tensor(v)]
+                elif isinstance(out, (list, tuple)):
+                    tensors = [v for v in out if torch.is_tensor(v)]
+                else:
+                    tensors = [out] if torch.is_tensor(out) else []
+                if not tensors:
+                    print(f"  batch={b:<3} 输出里没有张量（{type(out).__name__}），跳过")
+                    continue
+                loss = sum(v.float().sum() for v in tensors)
                 loss.backward()
                 peak = torch.cuda.max_memory_allocated() / 1024**3
                 print(f"  batch={b:<3} 峰值 {peak:.2f} GB")

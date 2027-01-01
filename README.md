@@ -43,11 +43,32 @@ RK3588 的转换工具链（RKNN-Toolkit2）官方就跑在 x86 Ubuntu 上，所
 1. **内存**：WSL2 按需占用，不像 VM 固定吃 7.7 GB；但跑 Gazebo + 检测节点 + rqt 时，宿主建议留 8 GB 以上可用。
 2. **磁盘**：WSL 虚拟盘上限 1007 GB、当前用 38 GB，够用；大头是两个 venv（`~/venvs/gpu` 6.5 GB、`~/venvs/rknn` 5.6 GB）。
 
+## 全流程速查
+
+从一台干净的 Windows 机器到板端能跑，共 10 步。每一步的完整命令、产出、验收标准见
+[`docs/pipeline.md`](docs/pipeline.md)，那里是可以直接复制粘贴的版本。
+
+| # | 干什么 | 跑这个 | 在哪跑 | 状态 |
+|---|---|---|---|---|
+| 1 | 装 Linux 环境（ROS2 + Gazebo + RKNN） | `bash scripts/00-bootstrap.sh` | WSL2 | ✅ |
+| 2 | 装 GPU 训练环境（torch +cu130） | 见 [`docs/train-env.md`](docs/train-env.md) | Windows | ✅ |
+| 3 | 下 VisDrone 训练集 1.44 GB | `python tools/dl_visdrone_train.py` | Windows | ✅ |
+| 4 | 转 YOLO 格式（6471 + 548） | `python examples/visdrone2yolo.py` | Windows | ✅ |
+| 5 | **域适配训练 100 代** | `python examples/train_visdrone.py --epochs 100 --batch 12` | Windows | ⏳ 进行中 |
+| 6 | 重测精度三张表 | `python examples/bench_matrix.py` / `bench_tile.py` | Windows | ⬜ 等第 5 步 |
+| 7 | 量化成 INT8 RKNN | `bash scripts/50-yolo-to-rknn.sh` | WSL2 | ✅ 旧权重 |
+| 8 | ROS2 端到端检测 | `colcon build` + `bash scripts/90-demo-ui.sh` | WSL2 | ✅ |
+| 9 | Gazebo 真实 3D 画面 | `bash scripts/t8-gz-world.sh` 等三条 | WSL2 | ✅ |
+| 10 | 板端单帧延迟实测 | `bash scripts/60a-board-bench.sh` | 板子上 | ⬜ 等硬件 |
+
+跑哪一步出问题，先看 [`docs/pipeline.md`](docs/pipeline.md) 的对应阶段，再看该阶段的专项文档（末尾有索引）。
+
 ## 文件怎么用
 
 ```
 uav-rk3588-prep/
 ├── docs/
+│   ├── pipeline.md            # ★ 全流程：每一步跑哪个脚本、产出什么、怎么验收
 │   ├── rk3588-npu.md          # ONNX→RKNN→模拟器→板端 的完整链路、量化坑、该测哪些数字
 │   ├── rk3588-deploy-traps.md # ★ 实测踩到的坑：规则崩溃/分数归零/边缘框掉分/QoS 拖慢/构建环境
 │   ├── ros2-uav.md            # ROS2 里做无人机视觉节点的架构、话题设计、SITL 路线
@@ -85,7 +106,13 @@ uav-rk3588-prep/
     ├── dump_reference.py      # 导出官方 predict 结果当基准
     ├── video_publisher.py     # 图像源：视频/图片目录按固定频率发到 /camera/image_raw
     ├── live_view.py           # 实时看板：订阅 /detections/image，画面叠帧率与框数
+    ├── visdrone2yolo.py       # ★ VisDrone 标注 → YOLO txt（硬链接图片、保留 6 类、丢 tricycle）
+    ├── train_visdrone.py      # ★ 域适配训练入口（--epochs / --batch / --workers / --name）
     └── ros2_detector_node.py  # 调试入口（不 build 也能跑；实现来自 ros2_ws 的包）
+└── tools/
+    ├── dl_visdrone_train.py   # ★ 8 线程分段下载（断点续传 + 合并校验），绕开 GitHub 12 KB/s
+    ├── wsl_verify_after_uninstall.sh  # 复验 WSL2 七项（发行版/ROS2/Gazebo/GPU/RKNN/工作空间/文件）
+    └── shot_window.py         # 只截目标窗口（按标题匹配 + 裁剪），不截整个桌面
 ```
 
 **已经验证跑通的（2026-12-31，无硬件）**：yolo11n → ONNX → 拆头 → RKNN INT8（完整测试集那次 4.98 MB；更早 18 张图的小样本是 4.69 MB，别混用）+ 三路精度比对 +
@@ -168,6 +195,7 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 | 5e | Gazebo 图像源（无 GPU 虚拟机） | ✅ | 软渲染 53.4% 实时率，`/camera` 10–12 Hz / 640×480，检测节点直连 |
 | 5f | Windows 原生 CUDA 训练环境 | ✅ | 单帧 12.30 ms（GPU）vs 28–43 ms（VM CPU）；训练显存 0.83 GB，每代 23.8 s |
 | 5g | WSL2 替代虚拟机 | ✅ | Gazebo 实时率 **99.62%**（VM 53.37%），`/camera` **25.8–29.4 Hz**（VM 10–12 Hz） |
+| 5h | 域适配训练（VisDrone 6471 张） | ⏳ | 数据就绪：train 6471 张 / 335,139 框，val 548 张 / 37,182 框；训练中，训完补 mAP |
 | 6 | RK3588 板端部署 | ⬜ | 等板子 |
 | 7 | 真机联调 | ⬜ | 等飞机 |
 | 8 | 性能标定 + 汇报 | ⬜ | 等前两步 |
@@ -180,6 +208,23 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 - 装 `ultralytics`，下载 `yolo11n.pt`，导 ONNX（`opset=12`，`imgsz=640`），在 VM 上用 onnxruntime 跑单帧推理，**记录 FP32/CPU 延迟基线**。
 - 验收：能说清「这个模型多大、单帧多少 ms、输入输出张量什么形状」。
 
+```bash
+cd /mnt/d/Projects/uav-rk3588-prep/scripts
+bash 10-base.sh && bash 20-ros2.sh && bash 30-rknn.sh && bash verify_env.sh
+```
+
+导出 ONNX 与单帧计时（在 WSL2 里）：
+
+```bash
+python3 -m venv ~/venvs/yolo && ~/venvs/yolo/bin/pip install ultralytics onnx onnxruntime
+~/venvs/yolo/bin/python -c "
+from ultralytics import YOLO
+m = YOLO('yolo11n.pt')
+m.export(format='onnx', opset=12, imgsz=640)
+"
+~/venvs/yolo/bin/python examples/check_detector.py --weights yolo11n.onnx --loops 50
+```
+
 **已完成**：模型 5.4 MB（pt）/ 10.2 MB（ONNX），输入 `(1,3,640,640)` NCHW float32，
 输出两个张量 `(1,4,8400)` 框 + `(1,80,8400)` 分数（拆头后），单帧 28–43 ms（CPU，含前后处理）。
 详见 `docs/results.md`。
@@ -190,6 +235,19 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 - 模拟器推理 + `eval_perf`，拿到**逐层耗时**，找出瓶颈层（通常是第一个 conv 或上采样）。
 - 量化前后精度对比（用 20–50 张图做校准集，比 mAP 或至少比检测框 IoU）。
 - 验收：一张表——FP32 ONNX vs float RKNN vs INT8 RKNN 的延迟/精度/模型体积，写进 `docs/results.md`。
+
+```bash
+cd /mnt/d/Projects/uav-rk3588-prep
+# 一条命令跑完：权重 → ONNX(opset12) → 拆输出头 → RKNN 浮点 + INT8 → 三路精度比对
+MODEL=yolo11n CALIB=/mnt/d/datasets/visdrone_yolo/images/train bash scripts/50-yolo-to-rknn.sh
+```
+
+只想单独转一次（已有 ONNX、只想换量化参数）：
+
+```bash
+~/venvs/rknn/bin/python examples/onnx2rknn.py --onnx ~/Projects/smoke_rknn/yolo11n_640_split.onnx \
+    --calib /mnt/d/datasets/visdrone_yolo/images/train --platform rk3588 --out ./out
+```
 
 **已完成**：float RKNN（7.55 MB，召回与 ONNX 完全一致 95.9%）→ INT8（4.98 MB，91.2%）全跑通，
 三行表已写进 `docs/results.md`；量化损失 −4.7 pt，校准集 40 张。
@@ -204,6 +262,21 @@ bash 40-sitl.sh          # 可选，30 分钟以上
   `vision_msgs/Detection2DArray` 或自定义 bbox 数组。
 - 用一段公开视频转成 `rosbag2` 回放（`ros2 bag record` / `ros2 bag play`），验证端到端延迟。
 - 验收：`ros2 topic hz` 能看到稳定输出；节点崩溃能自动重启（`respawn`）。
+
+```bash
+cd /mnt/d/Projects/uav-rk3588-prep/ros2_ws
+colcon build --symlink-install && source install/setup.bash
+
+# 起检测节点（ONNX + CPU，不用板子）
+ros2 launch uav_detector detect.launch.py \
+    model_path:=$HOME/Projects/smoke_rknn/yolo11n_640_split.onnx backend:=onnx
+
+# 另开终端验输出
+ros2 topic hz /detections
+
+# 录一段包 → 回放验端到端延迟
+bash ../scripts/70-bag-replay.sh
+```
 
 **已完成**：`ros2_ws/src/uav_detector` 包（`colcon build` + `ros2 launch` 通过，整图 40–51 ms / 20–25 FPS，
 `/detections` 稳定发布）；`scripts/70-bag-replay.sh` 录制 + 回放闭环（29.9 MiB / 42 帧 / 11.57 s，
@@ -222,7 +295,23 @@ bash 40-sitl.sh          # 可选，30 分钟以上
 补一句 `git clone --depth 1 https://github.com/dronecan/libcanard.git` 就解决，编译只要 1 分半。
 完整过程、5 个坑、复现命令见 `docs/sitl-setup.md`，结果与局限见 `docs/results.md`「步骤 4 」。
 
-脚本：`examples/sitl_probe.py`（连通性）、`sitl_fly.py`（起飞/悬停）、`sitl_vision_servo.py`（闭环）。
+脚本三个，按顺序跑：
+
+```bash
+# 1. 连通性：能不能收到 HEARTBEAT
+python3 examples/sitl_probe.py
+
+# 2. 起飞 / 悬停 / 降落
+python3 examples/sitl_fly.py --alt 20
+
+# 3. 视觉伺服闭环：检测 → 反算地面坐标 → 发速度指令
+python3 examples/sitl_vision_servo.py \
+    --texture /mnt/d/datasets/bus.jpg \
+    --model $HOME/Projects/smoke_rknn/yolo11n_640_split.onnx \
+    --alt 20 --target 8,6
+```
+
+SITL 本体要先起着（tmux 守护，命令在 [`docs/sitl-setup.md`](docs/sitl-setup.md)）。
 
 ## 步骤 5：ROS2 多节点化 + 多目标巡检 ✅
 
@@ -452,6 +541,51 @@ ign gazebo -r --render-engine ogre2 --render-engine-gui ogre2 \
 ![卸载后完整性复验](docs/assets/vm_uninstalled_ok.jpg)
 
 完整版见 [`docs/wsl2-env.md`](docs/wsl2-env.md)。
+
+### 5h. 域适配训练：从 16.7% 往上抬 ⏳
+
+前面所有精度数字（95.9%、16.7%）都是在**从没在 VisDrone 上训练过的 COCO 权重**上测的。
+VisDrone 是 200 m 俯拍，目标平均 8×8 像素，640 输入经 stride 32 下采样后只剩 0.25 像素——物理上就检不出，
+这是**域不匹配**，不是模型容量不够。所以下一步不是换模型、不是调参，是先让它见过这类图。
+
+**数据准备**（三组命令，全部在 Windows 侧跑）：
+
+```powershell
+# 1. 下训练集 1.44 GB —— GitHub 直连只有 12 KB/s，脚本走加速代理 + 8 线程
+python tools/dl_visdrone_train.py
+
+# 2. 解压
+python -c "import zipfile; zipfile.ZipFile(r'D:\datasets\VisDrone2019-DET-train.zip').extractall(r'D:\datasets\visdrone')"
+
+# 3. 转 YOLO 格式
+python examples/visdrone2yolo.py --src D:/datasets/visdrone/VisDrone2019-DET-train --out D:/datasets/visdrone_yolo --split train
+python examples/visdrone2yolo.py --src D:/datasets/visdrone/VisDrone2019-DET-val --out D:/datasets/visdrone_yolo --split val
+```
+
+转换结果：train **6471 张 / 335,139 框**，val **548 张 / 37,182 框**——
+后者正好等于之前评测用的参考框总数，说明转换逻辑可复现。图片走硬链接，不额外占盘。
+只保留 COCO 里有对应概念的 6 类，`tricycle` / `awning-tricycle` / `others` 丢弃：
+硬塞进 car 会让模型学到矛盾标签。
+
+**训练**：
+
+```powershell
+python examples/train_visdrone.py --epochs 100 --batch 12 --workers 2 --name full_b12_100e
+```
+
+batch 12 实测占 **2.28 GB** 显存（留 5.9 GB 给系统正常用），**10–11 it/s**，每代约 50 秒，100 代约 1.5–2 小时。
+
+![VS Code 里看训练进度](docs/assets/vscode_train.jpg)
+
+**训完必须重测**，旧数字全部作废：
+
+```powershell
+python examples/bench_matrix.py --weights runs/full_b12_100e/weights/best.pt
+python examples/bench_tile.py
+```
+
+看两个数：VisDrone 548 张整图召回从 16.7% 抬到了多少；切片增益（1×1 → 3×3）还剩几个点。
+如果整图还在 40% 以下，才轮到考虑加 P2 小目标头（stride 4、160×160 特征图，代价参数量 +30%、板端延迟上涨）。
 
 ## 后面需要做的（步骤 6–8，全部等硬件）
 
